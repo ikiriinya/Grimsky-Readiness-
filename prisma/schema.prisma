@@ -1,0 +1,733 @@
+// ==============================================================================
+// GRIMSKY READINESS — Enterprise Multi-Tenant Compliance & Audit-Readiness SaaS
+// Founder & Lead Architect: Caroline Ikiriinya
+// Database: PostgreSQL 15+ (with Supabase RLS & Storage Integration)
+// ORM: Prisma 6 / PostgreSQL
+// Version: 7 (Expanded multi-role views, automated checks, tenant isolation,
+//            billing & plan management, risk registry, and secure auditor portal)
+// ==============================================================================
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ------------------------------------------------------------------------------
+// ENUMS
+// ------------------------------------------------------------------------------
+
+enum MembershipRole {
+  OWNER    // Full administrative access, billing, auditor token generation, org settings
+  EDITOR   // Manage controls, upload evidence, draft policies; cannot alter billing or issue audit tokens
+  VIEWER   // Read-only access to organization compliance posture and dashboard
+  AUDITOR  // Scoped read-only access to approved controls and evidence lockers via secure tokens
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+}
+
+enum ControlStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  IMPLEMENTED
+  EXCLUDED
+}
+
+enum HealthStatus {
+  PASSING
+  FAILING
+  WARNING
+  NOT_MONITORED
+}
+
+enum EvidenceStatus {
+  APPROVED
+  UNDER_REVIEW
+  EXPIRED
+  REJECTED
+}
+
+enum PolicyStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum RiskTier {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum RiskStatus {
+  IDENTIFIED
+  MITIGATING
+  ACCEPTED
+  RESOLVED
+}
+
+enum RiskTreatment {
+  MITIGATE
+  ACCEPT
+  TRANSFER
+  AVOID
+}
+
+enum IntegrationProvider {
+  GOOGLE_WORKSPACE
+  AWS
+  GITHUB
+  GITLAB
+  OKTA
+  AZURE_AD
+  MDM_FLEET
+  DATADOG
+  CLOUDFLARE
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  SYNCING
+  ERROR
+  DISCONNECTED
+}
+
+enum CheckResult {
+  PASS
+  FAIL
+  WARN
+  ERROR
+}
+
+enum Severity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum AlertStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  DISMISSED
+}
+
+enum SubscriptionTier {
+  STARTER
+  GROWTH_TIER
+  ENTERPRISE_ANNUAL
+  CUSTOM_AUDIT_READY
+}
+
+enum BillingCycle {
+  MONTHLY
+  ANNUAL
+}
+
+enum AuditPackageStatus {
+  DRAFT
+  READY_FOR_REVIEW
+  SHARED_WITH_AUDITOR
+  COMPLETED
+  ARCHIVED
+}
+
+// ------------------------------------------------------------------------------
+// MULTI-TENANCY & IDENTITY
+// ------------------------------------------------------------------------------
+
+model Organization {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug             String            @unique @db.VarChar(64)
+  name             String            @db.VarChar(128)
+  legalName        String?           @db.VarChar(255)
+  customDomain     String?           @unique @db.VarChar(255)
+  logoUrl          String?           @db.Text
+  primaryColor     String            @default("#00205b") @db.VarChar(16)
+  secondaryColor   String            @default("#51606C") @db.VarChar(16)
+  industry         String?           @db.VarChar(64)
+  companySize      String?           @db.VarChar(32)
+  
+  // Billing & Subscription Tiering (Owner-only mutation)
+  plan             SubscriptionTier  @default(ENTERPRISE_ANNUAL)
+  billingCycle     BillingCycle      @default(ANNUAL)
+  billingStatus    String            @default("ACTIVE") @db.VarChar(32)
+  billingEmail     String?           @db.VarChar(255)
+  stripeCustomerId String?           @db.VarChar(128)
+  maxFrameworks    Int               @default(10)
+  maxSeats         Int               @default(50)
+  storageQuotaMb   Int               @default(50000) // 50 GB
+  storageUsedMb    Int               @default(0)
+
+  // Timestamps
+  createdAt        DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(6)
+
+  // Tenant-isolated relations
+  members               OrganizationMember[]
+  teamInvitations       TeamInvitation[]
+  auditShareTokens      AuditShareToken[]
+  auditPackages         AuditPackage[]
+  frameworkScopes       OrganizationFrameworkScope[]
+  organizationControls  OrganizationControl[]
+  evidenceLockers       EvidenceLocker[]
+  evidenceRequests      EvidenceRequest[]
+  policies              Policy[]
+  vendors               Vendor[]
+  risks                 Risk[]
+  integrations          IntegrationConnection[]
+  telemetryChecks       AutomatedTelemetryCheck[]
+  securityAlerts        SecurityAlert[]
+  invoices              BillingInvoice[]
+  auditLogs             AuditLog[]
+
+  @@index([slug])
+  @@index([billingStatus])
+  @@index([plan])
+  @@map("organizations")
+}
+
+model User {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  supabaseAuthId  String?        @unique @db.VarChar(128)
+  email           String         @unique @db.VarChar(255)
+  fullName        String         @db.VarChar(128)
+  avatarUrl       String?        @db.Text
+  mfaEnabled      Boolean        @default(false)
+  lastActiveAt    DateTime?      @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(6)
+
+  // Memberships across organizations
+  memberships           OrganizationMember[]
+  invitedMemberships    OrganizationMember[]        @relation("InvitedMembers")
+  issuedTokens          AuditShareToken[]           @relation("TokenCreator")
+  assignedControls      OrganizationControl[]       @relation("ControlOwner")
+  uploadedEvidence      EvidenceLocker[]            @relation("EvidenceUploader")
+  requestedEvidence     EvidenceRequest[]           @relation("EvidenceRequester")
+  assignedEvidence      EvidenceRequest[]           @relation("EvidenceAssignee")
+  authoredPolicies      Policy[]                    @relation("PolicyAuthor")
+  policyAcknowledgments PolicyAcknowledgment[]
+  ownedRisks            Risk[]                      @relation("RiskOwner")
+  auditLogs             AuditLog[]                  @relation("AuditActor")
+
+  @@index([email])
+  @@map("users")
+}
+
+model OrganizationMember {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @db.Uuid
+  userId          String            @db.Uuid
+  role            MembershipRole    @default(VIEWER)
+  status          MembershipStatus  @default(ACTIVE)
+  title           String?           @db.VarChar(128)
+  department      String?           @db.VarChar(64)
+  invitedByUserId String?           @db.Uuid
+  createdAt       DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @db.Timestamptz(6)
+
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy       User?             @relation("InvitedMembers", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+  @@index([organizationId, role])
+  @@map("organization_members")
+}
+
+model TeamInvitation {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @db.Uuid
+  email           String            @db.VarChar(255)
+  role            MembershipRole    @default(EDITOR)
+  token           String            @unique @db.VarChar(128)
+  expiresAt       DateTime          @db.Timestamptz(6)
+  acceptedAt      DateTime?         @db.Timestamptz(6)
+  invitedByUserId String            @db.Uuid
+  createdAt       DateTime          @default(now()) @db.Timestamptz(6)
+
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
+  @@index([token])
+  @@map("team_invitations")
+}
+
+// ------------------------------------------------------------------------------
+// BILLING & PLAN MANAGEMENT (Owner-only operations)
+// ------------------------------------------------------------------------------
+
+model BillingInvoice {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @db.Uuid
+  invoiceNumber   String            @unique @db.VarChar(64)
+  amountUsdCents  Int
+  currency        String            @default("USD") @db.VarChar(3)
+  status          String            @default("PAID") @db.VarChar(32) // PAID, OPEN, VOID
+  planTier        SubscriptionTier
+  billingPeriod   String            @db.VarChar(64) // e.g. "2025-2026 Annual Enterprise"
+  invoicePdfUrl   String?           @db.Text
+  paidAt          DateTime?         @db.Timestamptz(6)
+  createdAt       DateTime          @default(now()) @db.Timestamptz(6)
+
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@map("billing_invoices")
+}
+
+// ------------------------------------------------------------------------------
+// AUDITOR SECURE ACCESS & SHARE TOKENS (/api/v1/auditor-share/{token})
+// ------------------------------------------------------------------------------
+
+model AuditShareToken {
+  id                   String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId       String       @db.Uuid
+  tokenHash            String       @unique @db.VarChar(128) // SHA-256 hash of token
+  name                 String       @db.VarChar(128)        // e.g. "Deloitte SOC 2 Type II Spring Audit"
+  auditorFirm          String?      @db.VarChar(128)
+  auditorEmail         String?      @db.VarChar(255)
+  description          String?      @db.Text
+  createdByUserId      String       @db.Uuid
+  expiresAt            DateTime     @db.Timestamptz(6)
+  lastAccessedAt       DateTime?    @db.Timestamptz(6)
+  accessCount          Int          @default(0)
+  isRevoked            Boolean      @default(false)
+  
+  // Scope Scaffolding
+  allowedFrameworkCodes Json        @default("[\"ALL\"]")
+  ipAllowlist           Json        @default("[]")
+  canDownloadEvidence   Boolean     @default(true)
+  canViewTelemetry      Boolean     @default(true)
+  watermarkDownloads    Boolean     @default(true)
+
+  createdAt            DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime     @updatedAt @db.Timestamptz(6)
+
+  organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy            User         @relation("TokenCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId])
+  @@index([tokenHash])
+  @@index([organizationId, isRevoked])
+  @@map("audit_share_tokens")
+}
+
+model AuditPackage {
+  id              String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String              @db.Uuid
+  name            String              @db.VarChar(128) // e.g. "SOC 2 Type II Audit Package - FY2025"
+  frameworkCode   String              @db.VarChar(32)
+  auditFirm       String              @db.VarChar(128)
+  status          AuditPackageStatus  @default(READY_FOR_REVIEW)
+  compiledAt      DateTime            @default(now()) @db.Timestamptz(6)
+  evidenceCount   Int                 @default(0)
+  controlCount    Int                 @default(0)
+  s3ExportKey     String?             @db.Text // Path: {org_id}/packages/{package_id}.zip
+  sha256Manifest  String?             @db.VarChar(64)
+  createdAt       DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @db.Timestamptz(6)
+
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([organizationId, frameworkCode])
+  @@map("audit_packages")
+}
+
+// ------------------------------------------------------------------------------
+// COMPLIANCE FRAMEWORKS & DYNAMIC CROSS-MAPPING
+// ------------------------------------------------------------------------------
+
+model ComplianceFramework {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code            String            @unique @db.VarChar(32) // "SOC2", "ISO27001", "GDPR", "HIPAA", "PCIDSS", "KDPA", "NIST_CSF"
+  name            String            @db.VarChar(128)
+  version         String            @db.VarChar(32)
+  category        String            @db.VarChar(64)
+  description     String            @db.Text
+  jurisdiction    String?           @db.VarChar(64)
+  totalControls   Int               @default(0)
+  officialUrl     String?           @db.Text
+
+  mappings        FrameworkControlMapping[]
+  activeScopes    OrganizationFrameworkScope[]
+
+  @@index([code])
+  @@map("compliance_frameworks")
+}
+
+model OrganizationFrameworkScope {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String              @db.Uuid
+  frameworkId       String              @db.Uuid
+  targetAuditDate   DateTime?           @db.Date
+  auditPeriodStart  DateTime?           @db.Date
+  auditPeriodEnd    DateTime?           @db.Date
+  status            String              @default("IN_PREPARATION") @db.VarChar(32)
+  auditPartner      String?             @db.VarChar(128)
+  progressPercent   Int                 @default(0)
+  createdAt         DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @db.Timestamptz(6)
+
+  organization      Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  framework         ComplianceFramework @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, frameworkId])
+  @@index([organizationId])
+  @@index([frameworkId])
+  @@map("organization_framework_scopes")
+}
+
+// ------------------------------------------------------------------------------
+// CONTROLS & DYNAMIC MAPPING
+// ------------------------------------------------------------------------------
+
+model Control {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code              String            @unique @db.VarChar(32) // "gov1", "dat3", "acc2", "cld1", "ai1"
+  title             String            @db.VarChar(255)
+  description       String            @db.Text
+  category          String            @db.VarChar(64)
+  suggestedCadence  String            @default("ANNUAL") @db.VarChar(32)
+  testProcedure     String            @db.Text
+  guidance          String?           @db.Text
+  createdAt         DateTime          @default(now()) @db.Timestamptz(6)
+
+  frameworkMappings FrameworkControlMapping[]
+  orgControls       OrganizationControl[]
+  evidenceLockers   EvidenceLocker[]
+  evidenceRequests  EvidenceRequest[]
+  telemetryChecks   AutomatedTelemetryCheck[]
+
+  @@index([code])
+  @@index([category])
+  @@map("controls")
+}
+
+model FrameworkControlMapping {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  frameworkId       String              @db.Uuid
+  controlId         String              @db.Uuid
+  clauseSection     String              @db.VarChar(64) // e.g. "CC6.1", "A.9.2.1", "Article 32", "164.312"
+  requirementTitle  String              @db.VarChar(255)
+  mappingConfidence Float               @default(1.0)
+  mappingNotes      String?             @db.Text
+
+  framework         ComplianceFramework @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
+  control           Control             @relation(fields: [controlId], references: [id], onDelete: Cascade)
+
+  @@unique([frameworkId, controlId, clauseSection])
+  @@index([frameworkId])
+  @@index([controlId])
+  @@map("framework_control_mappings")
+}
+
+model OrganizationControl {
+  id                  String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId      String          @db.Uuid
+  controlId           String          @db.Uuid
+  status              ControlStatus   @default(NOT_STARTED)
+  implementationNotes String?         @db.Text
+  ownerUserId         String?         @db.Uuid
+  testCadence         String          @default("ANNUAL") @db.VarChar(32)
+  lastTestedAt        DateTime?       @db.Timestamptz(6)
+  nextTestDue         DateTime?       @db.Date
+  automatedHealth     HealthStatus    @default(NOT_MONITORED)
+  exclusionReason     String?         @db.Text
+  createdAt           DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime        @updatedAt @db.Timestamptz(6)
+
+  organization        Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  control             Control         @relation(fields: [controlId], references: [id], onDelete: Restrict)
+  owner               User?           @relation("ControlOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, controlId])
+  @@index([organizationId])
+  @@index([controlId])
+  @@index([organizationId, status])
+  @@index([organizationId, automatedHealth])
+  @@map("organization_controls")
+}
+
+// ------------------------------------------------------------------------------
+// EVIDENCE LOCKERS & HIERARCHICAL S3 STORAGE
+// S3 Canonical Key: {org_id}/controls/{control_id}/{filename}
+// ------------------------------------------------------------------------------
+
+model EvidenceLocker {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String          @db.Uuid
+  controlId         String          @db.Uuid
+  
+  // Hierarchical S3 Object Coordinates
+  s3Bucket          String          @default("grimsky-compliance-evidence") @db.VarChar(128)
+  s3Key             String          @db.Text // Format: "{org_id}/controls/{control_id}/{filename}"
+  originalFilename  String          @db.VarChar(255)
+  mimeType          String          @db.VarChar(128)
+  fileSizeBytes     BigInt
+  sha256Checksum    String          @db.VarChar(64)
+  version           Int             @default(1)
+  
+  // Status, Validity & Audit Review
+  status            EvidenceStatus  @default(APPROVED)
+  validFrom         DateTime        @default(now()) @db.Date
+  validUntil        DateTime?       @db.Date
+  uploadedByUserId  String          @db.Uuid
+  reviewNotes       String?         @db.Text
+  metadataJson      Json            @default("{}")
+
+  createdAt         DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @db.Timestamptz(6)
+
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  control           Control         @relation(fields: [controlId], references: [id], onDelete: Restrict)
+  uploadedBy        User            @relation("EvidenceUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, s3Key])
+  @@index([organizationId])
+  @@index([controlId])
+  @@index([organizationId, controlId])
+  @@index([organizationId, status])
+  @@index([organizationId, validUntil])
+  @@map("evidence_lockers")
+}
+
+model EvidenceRequest {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String          @db.Uuid
+  controlId         String          @db.Uuid
+  title             String          @db.VarChar(255)
+  instructions      String          @db.Text
+  requestedByUserId String          @db.Uuid
+  assignedToUserId  String?         @db.Uuid
+  dueDate           DateTime        @db.Date
+  status            String          @default("OPEN") @db.VarChar(32)
+  fulfilledAt       DateTime?       @db.Timestamptz(6)
+  createdAt         DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @db.Timestamptz(6)
+
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  control           Control         @relation(fields: [controlId], references: [id], onDelete: Restrict)
+  requestedBy       User            @relation("EvidenceRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  assignedTo        User?           @relation("EvidenceAssignee", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([controlId])
+  @@index([organizationId, status])
+  @@map("evidence_requests")
+}
+
+// ------------------------------------------------------------------------------
+// POLICIES, VENDORS & RISK REGISTRY (Version 7)
+// ------------------------------------------------------------------------------
+
+model Policy {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String            @db.Uuid
+  code              String            @db.VarChar(32)
+  title             String            @db.VarChar(255)
+  version           String            @default("1.0") @db.VarChar(16)
+  status            PolicyStatus      @default(PUBLISHED)
+  summary           String?           @db.Text
+  contentMarkdown   String            @db.Text
+  authorUserId      String            @db.Uuid
+  approvalDate      DateTime?         @db.Date
+  nextReviewDate    DateTime?         @db.Date
+  createdAt         DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime          @updatedAt @db.Timestamptz(6)
+
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  author            User              @relation("PolicyAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  acknowledgments   PolicyAcknowledgment[]
+
+  @@unique([organizationId, code, version])
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@map("policies")
+}
+
+model PolicyAcknowledgment {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  policyId        String            @db.Uuid
+  userId          String            @db.Uuid
+  acknowledgedAt  DateTime          @default(now()) @db.Timestamptz(6)
+  ipAddress       String?           @db.VarChar(45)
+  userAgent       String?           @db.Text
+
+  policy          Policy            @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, userId])
+  @@index([policyId])
+  @@index([userId])
+  @@map("policy_acknowledgments")
+}
+
+model Vendor {
+  id                 String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId     String         @db.Uuid
+  name               String         @db.VarChar(128)
+  category           String         @db.VarChar(64)
+  tier               RiskTier       @default(HIGH)
+  description        String?        @db.Text
+  soc2ReportOnFile   Boolean        @default(false)
+  dpaSigned          Boolean        @default(true)
+  lastAssessedDate   DateTime?      @db.Date
+  nextReviewDate     DateTime?      @db.Date
+  contactEmail       String?        @db.VarChar(255)
+  status             String         @default("ACTIVE") @db.VarChar(32)
+  createdAt          DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime       @updatedAt @db.Timestamptz(6)
+
+  organization       Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([organizationId, tier])
+  @@map("vendors")
+}
+
+model Risk {
+  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId      String        @db.Uuid
+  title               String        @db.VarChar(255)
+  category            String        @db.VarChar(64)
+  likelihoodScore     Int           @default(3) // 1 to 5
+  impactScore         Int           @default(3) // 1 to 5
+  inherentRiskScore   Int           @default(9) // likelihood * impact (1-25)
+  residualRiskScore   Int           @default(4)
+  status              RiskStatus    @default(MITIGATING)
+  treatment           RiskTreatment @default(MITIGATE)
+  mitigationStrategy  String        @db.Text
+  ownerUserId         String?       @db.Uuid
+  createdAt           DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime      @updatedAt @db.Timestamptz(6)
+
+  organization        Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  owner               User?         @relation("RiskOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, inherentRiskScore])
+  @@map("risks")
+}
+
+// ------------------------------------------------------------------------------
+// AUTOMATED TELEMETRY & CONTINUOUS MONITORING
+// ------------------------------------------------------------------------------
+
+model IntegrationConnection {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String              @db.Uuid
+  provider          IntegrationProvider
+  displayName       String              @db.VarChar(128)
+  status            IntegrationStatus   @default(CONNECTED)
+  externalAccountId String?             @db.VarChar(128)
+  secretVaultRef    String?             @db.VarChar(255)
+  lastSyncAt        DateTime?           @db.Timestamptz(6)
+  syncErrorMessage  String?             @db.Text
+  configJson        Json                @default("{}")
+  createdAt         DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @db.Timestamptz(6)
+
+  organization      Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  telemetryChecks   AutomatedTelemetryCheck[]
+
+  @@unique([organizationId, provider, externalAccountId])
+  @@index([organizationId])
+  @@index([organizationId, provider])
+  @@index([organizationId, status])
+  @@map("integration_connections")
+}
+
+model AutomatedTelemetryCheck {
+  id                String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String                @db.Uuid
+  integrationId     String                @db.Uuid
+  controlId         String                @db.Uuid
+  checkName         String                @db.VarChar(128)
+  description       String                @db.Text
+  cronSchedule      String                @default("0 */6 * * *") @db.VarChar(32)
+  lastRunAt         DateTime?             @db.Timestamptz(6)
+  lastStatus        CheckResult           @default(PASS)
+  durationMs        Int                   @default(120)
+  failureReason     String?               @db.Text
+  payloadJson       Json                  @default("{}")
+  createdAt         DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime              @updatedAt @db.Timestamptz(6)
+
+  organization      Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  integration       IntegrationConnection @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  control           Control               @relation(fields: [controlId], references: [id], onDelete: Restrict)
+  alerts            SecurityAlert[]
+
+  @@index([organizationId])
+  @@index([organizationId, lastStatus])
+  @@index([organizationId, controlId])
+  @@index([integrationId])
+  @@map("automated_telemetry_checks")
+}
+
+model SecurityAlert {
+  id                String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String                  @db.Uuid
+  checkId           String                  @db.Uuid
+  severity          Severity                @default(MEDIUM)
+  title             String                  @db.VarChar(255)
+  details           String                  @db.Text
+  status            AlertStatus             @default(OPEN)
+  resolvedAt        DateTime?               @db.Timestamptz(6)
+  resolvedByUserId  String?                 @db.Uuid
+  createdAt         DateTime                @default(now()) @db.Timestamptz(6)
+
+  organization      Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  check             AutomatedTelemetryCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, severity])
+  @@map("security_alerts")
+}
+
+// ------------------------------------------------------------------------------
+// IMMUTABLE AUDIT LOGGING & COMPLIANCE TRAIL
+// ------------------------------------------------------------------------------
+
+model AuditLog {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String          @db.Uuid
+  actorUserId       String?         @db.Uuid
+  actorRole         MembershipRole?
+  action            String          @db.VarChar(128)
+  entityType        String          @db.VarChar(64)
+  entityId          String          @db.VarChar(128)
+  ipAddress         String?         @db.VarChar(45)
+  userAgent         String?         @db.Text
+  changesJson       Json            @default("{}")
+  timestamp         DateTime        @default(now()) @db.Timestamptz(6)
+
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor             User?           @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([organizationId, timestamp])
+  @@index([organizationId, action])
+  @@index([organizationId, entityType, entityId])
+  @@map("audit_logs")
+}

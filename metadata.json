@@ -1,0 +1,8 @@
+{
+  "name": "Grimsky Readiness",
+  "description": "Enterprise multi-tenant compliance, audit-readiness, and risk management SaaS platform founded by Caroline Ikiriinya. Complete PostgreSQL Prisma schema, Supabase RLS, cross-framework mapping, automated telemetry, and S3 evidence lockers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
