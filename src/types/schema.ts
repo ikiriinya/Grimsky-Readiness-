@@ -98,24 +98,26 @@ export interface FrameworkMapping {
   confidence: number;
 }
 
+export type ControlCategory =
+  | 'GOVERNANCE'
+  | 'PEOPLE_HR'
+  | 'ACCESS_CONTROL'
+  | 'DATA_PROTECTION'
+  | 'INCIDENT_RESPONSE'
+  | 'VENDOR_RISK'
+  | 'OPERATIONS_INFRA'
+  | 'RISK_ASSESSMENT'
+  | 'CIS_CRITICAL'
+  | 'CLOUD_SECURITY'
+  | 'AI_SAFETY'
+  | 'RESILIENCE_DORA';
+
 export interface Control {
   id: string;
   code: string; // e.g. 'gov1', 'acc2', 'dat3', 'cld1'
   title: string;
   description: string;
-  category:
-    | 'GOVERNANCE'
-    | 'PEOPLE_HR'
-    | 'ACCESS_CONTROL'
-    | 'DATA_PROTECTION'
-    | 'INCIDENT_RESPONSE'
-    | 'VENDOR_RISK'
-    | 'OPERATIONS_INFRA'
-    | 'RISK_ASSESSMENT'
-    | 'CIS_CRITICAL'
-    | 'CLOUD_SECURITY'
-    | 'AI_SAFETY'
-    | 'RESILIENCE_DORA';
+  category: ControlCategory;
   suggestedCadence: 'CONTINUOUS' | 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'ANNUAL';
   testProcedure: string;
   guidance: string;

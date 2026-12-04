@@ -16,6 +16,9 @@ import {
   Eye,
   Check,
   Copy,
+  Radar,
+  BookOpen,
+  Sliders,
 } from 'lucide-react';
 import { Organization, UserPerspectiveRole } from '../types/schema';
 import { useAuthSession } from '../context/AuthSessionContext';
@@ -278,15 +281,19 @@ export const Navbar: React.FC<NavbarProps> = ({
       {activeMainTab === 'WORKSPACE' && (
         <div className="bg-[#001740] border-t border-blue-900/50">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <nav className="flex space-x-1 sm:space-x-4 overflow-x-auto py-2 text-xs font-medium">
+            <nav className="flex space-x-1 sm:space-x-2 overflow-x-auto py-2 text-xs font-medium">
               {[
                 { id: 'dashboard', label: 'Executive Readiness', icon: LayoutDashboard },
-                { id: 'controls', label: 'Controls & Cross-Mapping', icon: Layers },
-                { id: 'evidence', label: 'S3 Evidence Locker', icon: FileText },
-                { id: 'telemetry', label: 'Continuous Telemetry', icon: Activity },
-                { id: 'auditor', label: 'Auditor Portal (/api/v1/auditor-share)', icon: Lock },
-                { id: 'billing', label: 'Billing & Plan Tiers', icon: CreditCard },
-                { id: 'api-tester', label: 'Backend API & Worker Lab', icon: Database },
+                { id: 'dimensions', label: '6 Dimensions', icon: Radar },
+                { id: 'advisor', label: 'Advisor Review', icon: UserCheck },
+                { id: 'controls', label: 'Controls', icon: Layers },
+                { id: 'evidence', label: 'Evidence Locker', icon: FileText },
+                { id: 'telemetry', label: 'Telemetry', icon: Activity },
+                { id: 'auditor', label: 'Auditor Portal', icon: Lock },
+                { id: 'methodology', label: 'How It’s Calculated', icon: BookOpen },
+                { id: 'calibration', label: 'Calibration', icon: Sliders },
+                { id: 'billing', label: 'Billing', icon: CreditCard },
+                { id: 'api-tester', label: 'API Lab', icon: Database },
               ].map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeSubTab === tab.id;
@@ -294,13 +301,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <button
                     key={tab.id}
                     onClick={() => onChangeSubTab(tab.id)}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-md whitespace-nowrap transition-colors ${
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md whitespace-nowrap shrink-0 transition-colors ${
                       isActive
                         ? 'bg-blue-600 text-white font-semibold shadow-xs'
                         : 'text-blue-200 hover:text-white hover:bg-blue-900/40'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
                     {tab.label}
                   </button>
                 );

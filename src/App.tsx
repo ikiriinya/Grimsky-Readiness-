@@ -3,28 +3,42 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+// ==============================================================================
+// GRIMSKY READINESS — Unified Modular GRC Platform Shell
+// Founder & Lead Architect: Caroline Ikiriinya
+//
+// Powered by the central Grimsky Readiness Engine (GRE) across five integrated
+// client-facing modules (Assess, Risk, Govern, Assurance, Trust), Unified Action
+// Center, Reports & Analytics, Advisor Console, Auditor Portal, and Settings.
+// ==============================================================================
+
 import React, { useState, useEffect } from 'react';
-import { Navbar } from './components/Navbar';
+import { AppSidebar } from './components/AppSidebar';
+import { TopBar } from './components/TopBar';
 import { DashboardView } from './components/DashboardView';
-import { ControlsView } from './components/ControlsView';
-import { EvidenceLockerView } from './components/EvidenceLockerView';
-import { MonitoringView } from './components/MonitoringView';
-import { AuditorPortalView } from './components/AuditorPortalView';
+import { GrimskyAssessModule } from './components/modules/GrimskyAssessModule';
+import { GrimskyRiskModule } from './components/modules/GrimskyRiskModule';
+import { GrimskyGovernModule } from './components/modules/GrimskyGovernModule';
+import { GrimskyAssuranceModule } from './components/modules/GrimskyAssuranceModule';
+import { GrimskyTrustModule } from './components/modules/GrimskyTrustModule';
+import { ActionCenterView } from './components/modules/ActionCenterView';
+import { ReportsAnalyticsView } from './components/modules/ReportsAnalyticsView';
+import { AdvisorConsoleView } from './components/modules/AdvisorConsoleView';
+import { MethodologyTransparencyView } from './components/gram/MethodologyTransparencyView';
 import { BillingView } from './components/BillingView';
-import { ApiTesterView } from './components/ApiTesterView';
 import { SchemaStudio } from './components/SchemaStudio';
+import { ApiTesterView } from './components/ApiTesterView';
 import { RbacGuardModal } from './components/RbacGuardModal';
 import { useAuthSession } from './context/AuthSessionContext';
+import { useGramAssessment } from './context/GramAssessmentContext';
 import {
   INITIAL_CONTROLS,
   INITIAL_EVIDENCE,
   INITIAL_TELEMETRY,
 } from './data/complianceData';
-import {
-  Control,
-  EvidenceItem,
-  TelemetryCheck,
-} from './types/schema';
+import { Control, EvidenceItem, TelemetryCheck } from './types/schema';
+import { GramDimensionId } from './types/gram';
+import { PrimaryNavSection } from './types/gre';
 
 export default function App() {
   const {
@@ -35,16 +49,22 @@ export default function App() {
     fetchApi,
   } = useAuthSession();
 
-  const [activeMainTab, setActiveMainTab] = useState<'WORKSPACE' | 'SCHEMA_STUDIO'>('WORKSPACE');
-  const [activeSubTab, setActiveSubTab] = useState<string>('dashboard');
+  const { unifiedActions, evaluation } = useGramAssessment();
 
-  // Core Data State for dashboard summary metrics
+  const [activeSection, setActiveSection] = useState<PrimaryNavSection>('OVERVIEW');
+  const [activeSubView, setActiveSubView] = useState<string>('overview');
+  const [selectedDimensionId, setSelectedDimensionId] = useState<GramDimensionId>(
+    'CONTROL_IMPLEMENTATION'
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Operational API Data State
   const [controls, setControls] = useState<Control[]>(INITIAL_CONTROLS);
   const [evidence, setEvidence] = useState<EvidenceItem[]>(INITIAL_EVIDENCE);
   const [telemetry, setTelemetry] = useState<TelemetryCheck[]>(INITIAL_TELEMETRY);
   const [preselectedControlCode, setPreselectedControlCode] = useState<string | undefined>();
 
-  // Sync dashboard summary data from live API whenever tenant or role changes
+  // Sync operational data from Express backend when tenant or perspective changes
   useEffect(() => {
     fetchApi('/api/v1/controls')
       .then((res) => res.json())
@@ -66,13 +86,13 @@ export default function App() {
         if (data.success && data.checks) setTelemetry(data.checks);
       })
       .catch(() => {});
-  }, [currentOrg.id, perspective]);
+  }, [currentOrg.id, perspective, fetchApi]);
 
-  // If perspective is changed to AUDITOR from anywhere, switch to the Auditor Portal
+  // Route Auditors cleanly to Auditor Collaboration inside Grimsky Assurance
   useEffect(() => {
     if (perspective === 'AUDITOR') {
-      setActiveMainTab('WORKSPACE');
-      setActiveSubTab('auditor');
+      setActiveSection('ASSURANCE');
+      setActiveSubView('auditor');
     }
   }, [perspective]);
 
@@ -93,99 +113,159 @@ export default function App() {
     setRbacModalOpen(true);
   };
 
-  const handleNavigateToEvidence = (controlCode: string) => {
-    setPreselectedControlCode(controlCode);
-    setActiveSubTab('evidence');
+  const handleNavigate = (section: PrimaryNavSection, subView: string = 'overview') => {
+    setPreselectedControlCode(undefined);
+    setActiveSection(section);
+    setActiveSubView(subView);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenDimension = (dimensionId: GramDimensionId) => {
+    setSelectedDimensionId(dimensionId);
+    setActiveSection('ASSESS');
+    setActiveSubView('workspace');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigateToEvidence = (controlCode: string) => {
+    setPreselectedControlCode(controlCode);
+    setActiveSection('ASSURANCE');
+    setActiveSubView('evidence');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openActionsCount = unifiedActions.filter((a) => a.status !== 'COMPLETED').length;
+  const failedGatesCount = evaluation.criticalBlockers.filter((g) => g.status === 'FAILED').length;
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex flex-col font-sans text-slate-900">
-      {/* Navigation Header */}
-      <Navbar
-        activeMainTab={activeMainTab}
-        onChangeMainTab={setActiveMainTab}
-        activeSubTab={activeSubTab}
-        onChangeSubTab={(subTab) => {
-          setPreselectedControlCode(undefined);
-          setActiveSubTab(subTab);
-        }}
+    <div className="min-h-screen bg-[#F8FAFC] flex font-sans text-slate-900">
+      {/* Unified Primary Sidebar Navigation */}
+      <AppSidebar
+        activeSection={activeSection}
+        activeSubView={activeSubView}
+        onNavigate={handleNavigate}
+        openActionsCount={openActionsCount}
+        failedGatesCount={failedGatesCount}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeMainTab === 'SCHEMA_STUDIO' ? (
-          <SchemaStudio />
-        ) : (
-          <>
-            {activeSubTab === 'dashboard' && (
-              <DashboardView
-                controls={controls}
-                evidence={evidence}
-                telemetry={telemetry}
-                onNavigate={(tab) => {
-                  setPreselectedControlCode(undefined);
-                  setActiveSubTab(tab);
-                }}
-                onOpenSchemaStudio={() => setActiveMainTab('SCHEMA_STUDIO')}
-              />
-            )}
+      {/* Right Workspace Column */}
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+        <TopBar
+          activeSection={activeSection}
+          activeSubView={activeSubView}
+          onNavigate={handleNavigate}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
 
-            {activeSubTab === 'controls' && (
-              <ControlsView
-                onAttemptRestrictedAction={triggerRbacGuard}
-                onNavigateToEvidence={handleNavigateToEvidence}
-              />
-            )}
+        <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          {activeSection === 'OVERVIEW' && (
+            <DashboardView
+              controls={controls}
+              evidence={evidence}
+              telemetry={telemetry}
+              onNavigateModule={handleNavigate}
+              onOpenDimension={handleOpenDimension}
+            />
+          )}
 
-            {activeSubTab === 'evidence' && (
-              <EvidenceLockerView
-                controls={controls}
-                onAttemptRestrictedAction={triggerRbacGuard}
-                preselectedControlCode={preselectedControlCode}
-              />
-            )}
+          {activeSection === 'ASSESS' && (
+            <GrimskyAssessModule
+              subView={activeSubView}
+              onChangeSubView={setActiveSubView}
+              onNavigateModule={handleNavigate}
+              selectedDimensionId={selectedDimensionId}
+              onSelectDimension={setSelectedDimensionId}
+              onAttemptRestrictedAction={triggerRbacGuard}
+              onNavigateToEvidence={handleNavigateToEvidence}
+              controls={controls}
+              evidence={evidence}
+              telemetry={telemetry}
+            />
+          )}
 
-            {activeSubTab === 'telemetry' && (
-              <MonitoringView
-                onAttemptRestrictedAction={triggerRbacGuard}
-              />
-            )}
+          {activeSection === 'RISK' && (
+            <GrimskyRiskModule
+              subView={activeSubView}
+              onChangeSubView={setActiveSubView}
+              onNavigateModule={handleNavigate}
+            />
+          )}
 
-            {activeSubTab === 'auditor' && (
-              <AuditorPortalView
-                onAttemptRestrictedAction={triggerRbacGuard}
-              />
-            )}
+          {activeSection === 'GOVERN' && (
+            <GrimskyGovernModule
+              subView={activeSubView}
+              onChangeSubView={setActiveSubView}
+              onNavigateModule={handleNavigate}
+            />
+          )}
 
-            {activeSubTab === 'billing' && (
-              <BillingView
-                onAttemptRestrictedAction={triggerRbacGuard}
-                onPlanUpdated={() => {}}
-              />
-            )}
+          {activeSection === 'ASSURANCE' && (
+            <GrimskyAssuranceModule
+              subView={activeSubView}
+              onChangeSubView={setActiveSubView}
+              onNavigateModule={handleNavigate}
+              controls={controls}
+              preselectedControlCode={preselectedControlCode}
+              onAttemptRestrictedAction={triggerRbacGuard}
+            />
+          )}
 
-            {activeSubTab === 'api-tester' && (
-              <ApiTesterView />
-            )}
-          </>
-        )}
-      </main>
+          {activeSection === 'TRUST' && (
+            <GrimskyTrustModule
+              subView={activeSubView}
+              onChangeSubView={setActiveSubView}
+            />
+          )}
 
-      {/* Corporate Footer */}
-      <footer className="bg-white border-t border-slate-200 mt-12 py-6 text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-[#00205b]">Grimsky Readiness</span>
-            <span>• Multi-Tenant Compliance & Audit Architecture</span>
+          {activeSection === 'ACTION_CENTER' && <ActionCenterView />}
+
+          {activeSection === 'REPORTS' && (
+            <ReportsAnalyticsView
+              controls={controls}
+              evidence={evidence}
+              telemetry={telemetry}
+              onNavigateModule={handleNavigate}
+            />
+          )}
+
+          {activeSection === 'ADVISOR_CONSOLE' && (
+            <AdvisorConsoleView
+              subView={activeSubView}
+              onChangeSubView={setActiveSubView}
+              onNavigateModule={handleNavigate}
+              onAttemptRestrictedAction={triggerRbacGuard}
+            />
+          )}
+
+          {activeSection === 'SETTINGS' && (
+            <div className="space-y-6">
+              {activeSubView === 'how-calculated' && <MethodologyTransparencyView />}
+              {activeSubView === 'billing' && (
+                <BillingView
+                  onAttemptRestrictedAction={triggerRbacGuard}
+                  onPlanUpdated={() => {}}
+                />
+              )}
+              {activeSubView === 'schema-studio' && <SchemaStudio />}
+              {activeSubView === 'api-lab' && <ApiTesterView />}
+            </div>
+          )}
+        </main>
+
+        {/* Clean Corporate Footer */}
+        <footer className="bg-white border-t border-slate-200 mt-10 py-5 px-4 sm:px-6 lg:px-8 text-xs text-slate-500">
+          <div className="max-w-[1360px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+            <div>
+              <strong className="text-[#00205b]">Grimsky Readiness</strong> · Central Readiness Engine & Integrated Modular GRC Platform
+            </div>
+            <div>
+              Founded by <strong className="text-slate-800">Caroline Ikiriinya</strong>
+            </div>
           </div>
-          <div>
-            Founded by <strong className="text-slate-800">Caroline Ikiriinya</strong>
-          </div>
-          <div className="font-mono text-[11px] text-slate-400">
-            PostgreSQL • Supabase RLS • Hierarchical S3 Lockers
-          </div>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
       {/* RBAC Guardrail Modal */}
       <RbacGuardModal

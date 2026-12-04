@@ -1,0 +1,1417 @@
+# GRIMSKY READINESS
+## Development Specification: Central Readiness Engine and Integrated Modular Architecture
+
+### 1. Project objective
+
+Transform the existing Grimsky Readiness prototype into a unified, modular Governance, Risk and Compliance (GRC) platform powered by a proprietary central assessment engine called the **Grimsky Readiness Engine (GRE)**.
+
+The platform must integrate compliance assessment, risk management, institutional governance, evidence assurance, audit preparation and organizational trust management within a single interconnected environment.
+
+The central engine must serve as the authoritative analytical and decision-making infrastructure for the entire platform.
+
+This development must build upon the existing Grimsky Readiness application rather than replace it.
+
+Preserve the existing:
+
+- Grimsky branding and corporate visual identity.
+- Navy-blue and white design system.
+- Typography and established interface components.
+- Client dashboard.
+- Regulatory framework library.
+- Gap assessment functionality.
+- Existing control library.
+- Risk register.
+- Evidence management functionality.
+- Policy management tools.
+- Employee compliance and training features.
+- Vendor management.
+- Audit preparation functionality.
+- Advisor workspace.
+- Auditor portal.
+- Trust center.
+- Reporting and export functionality.
+- Commercial and subscription management features.
+
+Reorganize these existing capabilities into a coherent modular architecture.
+
+Before implementing changes, inspect the existing application structure, components, state management, data models and scoring logic.
+
+Reuse existing functional components wherever possible. Avoid unnecessary duplication or rebuilding of working functionality.
+
+---
+
+# PART I — THE GRIMSKY READINESS ENGINE
+
+## 2. Establish the central assessment engine
+
+Create the Grimsky Readiness Engine as an independent, reusable application service.
+
+The engine must not be merely a dashboard component or visualization.
+
+It must contain the underlying assessment methodology, calculation logic, decision rules, data processing functions and analytical services used throughout the platform.
+
+The engine must perform the following functions:
+
+1. Determine organizational assessment scope.
+2. Identify applicable regulatory obligations.
+3. Evaluate organizational controls.
+4. Calculate multidimensional readiness.
+5. Assess evidence sufficiency.
+6. Evaluate operational effectiveness.
+7. Analyze inherent and residual risks.
+8. Assess institutional governance maturity.
+9. Evaluate regulatory coverage.
+10. Identify critical readiness blockers.
+11. Determine assessment completeness.
+12. Determine assessment assurance.
+13. Generate framework-specific readiness profiles.
+14. Prioritize remediation actions.
+15. Maintain assessment history.
+16. Generate explainable readiness recommendations.
+
+All five product modules must exchange relevant information with this central engine.
+
+There must be one authoritative scoring engine rather than separate scoring logic embedded within individual modules.
+
+## 3. Implement the six dimensions of readiness
+
+Implement the Grimsky Readiness Assessment Methodology as the methodological foundation of the engine.
+
+The initial methodology must contain six dimensions:
+
+| Dimension | Default weight | Primary assessment objective |
+|---|---:|---|
+| Control Implementation | 25% | Determine whether applicable controls have been implemented |
+| Evidence Assurance | 20% | Determine whether compliance claims are supported by credible evidence |
+| Operational Effectiveness | 20% | Determine whether controls function as intended |
+| Risk Management | 15% | Determine whether material risks are identified and appropriately managed |
+| Institutional Capacity and Governance Sustainability | 10% | Determine whether governance practices are sustainable over time |
+| Regulatory Coverage | 10% | Determine whether applicable obligations are identified and appropriately mapped |
+
+Every dimension must be calculated from defined assessment indicators.
+
+Use a standardized scoring scale from 0 to 4, with dimension-specific scoring rubrics.
+
+Convert individual indicator scores into normalized dimension scores from 0 to 100.
+
+The proposed default dimension weights must be configurable by authorized Grimsky administrators and identified as provisional until validated.
+
+Do not allow ordinary client users to modify active assessment methodology weights.
+
+## 4. Establish the Grimsky Readiness Index
+
+Calculate the aggregate Grimsky Readiness Index using the six-dimensional weighted methodology.
+
+GRI = 0.25(CI) + 0.20(EA) + 0.20(OE) + 0.15(RM) + 0.10(IGS) + 0.10(RC)
+
+Where:
+
+- CI = Control Implementation.
+- EA = Evidence Assurance.
+- OE = Operational Effectiveness.
+- RM = Risk Management.
+- IGS = Institutional Capacity and Governance Sustainability.
+- RC = Regulatory Coverage.
+
+Calculate dimension scores from weighted indicator-level assessments.
+
+Apply approved criticality weights where relevant.
+
+Do not assign a score to an assessment indicator for which no assessment has been completed.
+
+Distinguish unknown, unassessed, failed and legitimately non-applicable indicators.
+
+Where sufficient information is unavailable, display a provisional score or suppress the aggregate score according to defined completeness thresholds.
+
+Retain full precision in the underlying calculation and round only for display.
+
+## 5. Establish independent readiness decision rules
+
+The aggregate Grimsky Readiness Index must not independently determine whether an organization is prepared for an audit or external compliance review.
+
+Create a separate readiness decision engine.
+
+Evaluate:
+
+- Critical control failures.
+- Mandatory regulatory obligations.
+- Missing mandatory evidence.
+- Evidence verification status.
+- Failed effectiveness tests.
+- Unacceptable residual risk.
+- Required observation periods.
+- Unresolved material deficiencies.
+- Framework-specific prerequisites.
+- Advisor validation.
+
+Create readiness gate statuses:
+
+- Passed.
+- Failed.
+- Pending verification.
+- Not applicable with approved justification.
+
+A failed or unresolved mandatory gate must prevent a positive external-review preparation recommendation regardless of the organization's aggregate readiness score.
+
+Display the readiness score and the readiness recommendation separately.
+
+## 6. Establish three independent analytical indicators
+
+The engine must generate:
+
+### A. Grimsky Readiness Index
+
+Measures organizational performance across the six dimensions.
+
+### B. Assessment Completeness
+
+Measures the proportion of applicable indicators that have been assessed.
+
+### C. Assessment Assurance
+
+Measures the proportion of assessed results supported by appropriate review and verification.
+
+Do not treat completeness or assurance as a statistical confidence probability.
+
+Every score must include information about the assessment scope, date, methodology version and verification status.
+
+## 7. Develop a central methodology library
+
+Create an administrative methodology library containing:
+
+- Assessment methodologies.
+- Dimension definitions.
+- Assessment domains.
+- Assessment indicators.
+- Scoring rubrics.
+- Indicator weights.
+- Dimension weights.
+- Criticality classifications.
+- Evidence requirements.
+- Testing requirements.
+- Readiness thresholds.
+- Mandatory readiness gates.
+- Applicability rules.
+- Framework-specific configurations.
+- Methodology version history.
+
+Provide authorized administrators with functionality to review, configure, test and publish methodology versions.
+
+Preserve historical assessment results under the methodology version originally used.
+
+Do not silently recalculate completed historical assessments when methodology changes.
+
+---
+
+# PART II — THE FIVE INTEGRATED PRODUCT MODULES
+
+## 8. Establish the modular product architecture
+
+Reorganize the existing application into five interconnected product modules:
+
+1. Grimsky Assess.
+2. Grimsky Risk.
+3. Grimsky Govern.
+4. Grimsky Assurance.
+5. Grimsky Trust.
+
+Each module must have a clearly defined functional purpose, dedicated workspace and relevant navigation.
+
+The modules must share the central Readiness Engine and organizational data infrastructure.
+
+Do not create separate user accounts, isolated organizational databases or conflicting readiness methodologies for each module.
+
+---
+
+## 9. Module One: Grimsky Assess
+
+### Product purpose
+
+Grimsky Assess is the organization's compliance assessment and regulatory intelligence workspace.
+
+It determines what obligations apply to the organization, evaluates its current readiness and identifies gaps requiring remediation.
+
+### Core capabilities
+
+Organize the following existing and enhanced functionality within Grimsky Assess:
+
+- Organizational onboarding.
+- Organizational profile.
+- Industry classification.
+- Jurisdiction selection.
+- Regulatory applicability assessment.
+- Regulatory framework library.
+- Framework selection.
+- Regulatory obligation mapping.
+- Common control library.
+- Assessment questionnaires.
+- Gap assessments.
+- Control implementation assessments.
+- Multidimensional readiness profiles.
+- Assessment history.
+- Readiness comparisons.
+- Remediation planning.
+- Assessment reports.
+
+### Main navigation
+
+Create the following secondary navigation:
+
+- Assessment Overview.
+- My Frameworks.
+- Regulatory Obligations.
+- Control Library.
+- Assessment Workspace.
+- Gap Analysis.
+- Readiness Profile.
+- Improvement Plan.
+- Assessment History.
+- Reports.
+
+### Readiness Engine integration
+
+Grimsky Assess must primarily contribute to:
+
+- Control Implementation.
+- Regulatory Coverage.
+
+It may also collect assessment observations relevant to the other dimensions.
+
+All observations must be transmitted to the central engine through standardized assessment records.
+
+### Expected module output
+
+A defensible organizational assessment identifying:
+
+- Applicable obligations.
+- Current control implementation.
+- Organizational readiness.
+- Compliance gaps.
+- Critical blockers.
+- Prioritized corrective actions.
+
+---
+
+## 10. Module Two: Grimsky Risk
+
+### Product purpose
+
+Grimsky Risk is the organization's integrated enterprise and third-party risk management workspace.
+
+It supports the identification, assessment, treatment and monitoring of risks that may affect organizational governance, compliance and operational performance.
+
+### Core capabilities
+
+Include:
+
+- Enterprise risk register.
+- Risk identification.
+- Risk categorization.
+- Inherent risk assessment.
+- Residual risk assessment.
+- Risk appetite and tolerance.
+- Risk treatment planning.
+- Risk ownership.
+- Risk monitoring.
+- Risk reassessment.
+- Vendor and third-party assessments.
+- Regulatory risk assessments.
+- Operational risk assessments.
+- Technology and cybersecurity risk assessments.
+- Data privacy risk assessments.
+- Corrective action tracking.
+- Risk reporting.
+
+### Main navigation
+
+Create:
+
+- Risk Overview.
+- Risk Register.
+- Risk Heatmap.
+- Risk Assessments.
+- Third-Party Risk.
+- Risk Treatment Plans.
+- Emerging Risks.
+- Risk Monitoring.
+- Risk Reports.
+
+### Risk architecture
+
+Maintain relationships between risks and:
+
+- Regulatory obligations.
+- Organizational controls.
+- Business processes.
+- Organizational units.
+- Vendors.
+- Evidence records.
+- Incidents.
+- Remediation actions.
+- Assessment indicators.
+
+Allow risks to affect multiple frameworks and controls without creating duplicate risk records.
+
+### Readiness Engine integration
+
+Grimsky Risk must primarily contribute to:
+
+- Risk Management.
+
+It must also inform readiness gates and operational effectiveness assessments where relevant.
+
+Unresolved unacceptable residual risks should be identified as potential readiness blockers according to framework-specific decision rules.
+
+A risk being marked as accepted must not automatically satisfy a mandatory regulatory obligation.
+
+### Expected module output
+
+A comprehensive organizational risk profile showing material risks, treatment priorities, responsible owners, residual exposures and implications for organizational readiness.
+
+---
+
+## 11. Module Three: Grimsky Govern
+
+### Product purpose
+
+Grimsky Govern is the institutional governance, policy management and workforce compliance workspace.
+
+Its central objective is to assess and strengthen the organization's capacity to sustain governance and compliance over time.
+
+Grimsky Govern must distinguish between temporary compliance activities and governance practices that are embedded in organizational structures, resources and routines.
+
+### Core capabilities
+
+Include:
+
+- Governance structure management.
+- Organizational accountability.
+- Executive oversight.
+- Governance responsibilities.
+- Policy library.
+- Policy development.
+- Policy approval workflows.
+- Policy lifecycle management.
+- Policy version control.
+- Employee policy acknowledgment.
+- Workforce compliance.
+- Training requirements.
+- Training completion tracking.
+- Governance committees.
+- Management review.
+- Resource allocation assessment.
+- Internal governance monitoring.
+- Institutional maturity assessment.
+- Organizational improvement planning.
+
+### Main navigation
+
+Create:
+
+- Governance Overview.
+- Governance Structure.
+- Roles and Accountability.
+- Policies and Procedures.
+- Workforce Compliance.
+- Training and Awareness.
+- Management Oversight.
+- Institutional Maturity.
+- Governance Improvement Plan.
+- Governance Reports.
+
+### Institutional maturity assessment
+
+Assess the organization across eight initial governance domains:
+
+1. Leadership commitment.
+2. Institutional accountability.
+3. Resource capacity.
+4. Policy institutionalization.
+5. Organizational competence.
+6. Monitoring and oversight.
+7. Institutional continuity.
+8. Organizational learning.
+
+Use the following maturity levels:
+
+- Level 0: Absent.
+- Level 1: Reactive.
+- Level 2: Developing.
+- Level 3: Institutionalized.
+- Level 4: Sustainable and adaptive.
+
+Assess whether governance practices would continue despite changes in leadership, personnel, resources or regulatory requirements.
+
+### Readiness Engine integration
+
+Grimsky Govern must primarily contribute to:
+
+- Institutional Capacity and Governance Sustainability.
+
+It must also provide relevant observations for:
+
+- Control Implementation.
+- Operational Effectiveness.
+- Evidence Assurance.
+
+Policy approval, training completion and assigned responsibilities should trigger relevant reassessment workflows rather than automatically increasing readiness scores.
+
+### Expected module output
+
+An institutional governance profile demonstrating the organization's ability to implement, maintain and continuously improve its governance practices.
+
+---
+
+## 12. Module Four: Grimsky Assurance
+
+### Product purpose
+
+Grimsky Assurance is the organization's evidence verification, control effectiveness and external-review preparation workspace.
+
+Its purpose is to establish whether organizational readiness claims can be substantiated.
+
+### Core capabilities
+
+Include:
+
+- Evidence repository.
+- Evidence collection.
+- Evidence classification.
+- Evidence ownership.
+- Evidence verification.
+- Evidence expiration tracking.
+- Control testing.
+- Operational effectiveness assessments.
+- Security integrations.
+- Automated control checks.
+- Internal assurance reviews.
+- Audit preparation.
+- Audit readiness gates.
+- Audit evidence packages.
+- Auditor collaboration.
+- Findings management.
+- Corrective action verification.
+
+### Main navigation
+
+Create:
+
+- Assurance Overview.
+- Evidence Repository.
+- Evidence Requests.
+- Evidence Verification.
+- Control Testing.
+- Continuous Monitoring.
+- Security Integrations.
+- Audit Preparation.
+- Auditor Collaboration.
+- Findings and Exceptions.
+- Assurance Reports.
+
+### Evidence architecture
+
+Every evidence record must contain, where applicable:
+
+- Evidence identifier.
+- Organization identifier.
+- Associated control.
+- Associated obligation.
+- Evidence owner.
+- Evidence type.
+- Submission date.
+- Applicable observation period.
+- Review date.
+- Expiration date.
+- Verification status.
+- Reviewer.
+- Review findings.
+- Document version.
+- Confidentiality classification.
+- Access permissions.
+
+Allow evidence to support multiple controls and obligations without requiring duplicate uploads.
+
+Evidence must not be automatically classified as verified simply because a document exists.
+
+### Control testing
+
+Distinguish:
+
+- Control design assessment.
+- Control implementation assessment.
+- Operational effectiveness testing.
+
+Record testing methods, testing periods, results, reviewers, exceptions and corrective actions.
+
+### Cybersecurity integrations
+
+Retain the existing cybersecurity and monitoring interface.
+
+However, design cybersecurity monitoring as an integration and evidence collection layer rather than attempting to develop a complete independent cybersecurity monitoring system.
+
+Prepare integration interfaces for external identity providers, cloud platforms, endpoint security tools and other relevant systems.
+
+Clearly distinguish simulated integration results from live verified results.
+
+### Readiness Engine integration
+
+Grimsky Assurance must primarily contribute to:
+
+- Evidence Assurance.
+- Operational Effectiveness.
+
+It must also provide verification information for all other dimensions where relevant.
+
+Failed critical tests, rejected mandatory evidence and unresolved verification requirements must inform readiness gates.
+
+### Expected module output
+
+A traceable and verifiable assessment of whether the organization's controls, evidence and operational practices support its readiness claims.
+
+---
+
+## 13. Module Five: Grimsky Trust
+
+### Product purpose
+
+Grimsky Trust is the organization's external transparency and trust management workspace.
+
+It allows organizations to communicate approved governance, security, privacy and compliance information to customers, business partners, investors, regulators and other authorized stakeholders.
+
+### Core capabilities
+
+Include:
+
+- Organizational trust profile.
+- Public trust center.
+- Approved compliance disclosures.
+- Governance transparency.
+- Security and privacy statements.
+- Verified certification records.
+- Approved policy summaries.
+- External document sharing.
+- Customer due diligence.
+- Security questionnaire responses.
+- Stakeholder information requests.
+- Disclosure approval workflows.
+- Document access controls.
+- Disclosure expiration tracking.
+
+### Main navigation
+
+Create:
+
+- Trust Overview.
+- Trust Profile.
+- Public Trust Center.
+- Certifications and Attestations.
+- Approved Disclosures.
+- Customer Due Diligence.
+- Information Requests.
+- External Document Sharing.
+- Publication Settings.
+- Trust Reports.
+
+### Publication controls
+
+Do not automatically publish internal readiness scores, risk registers, security vulnerabilities or confidential evidence.
+
+Require explicit approval for external disclosure.
+
+Distinguish:
+
+- Client self-reported information.
+- Grimsky advisor-reviewed information.
+- Evidence verified against assessment criteria.
+- Independent external certifications or attestations.
+
+Do not describe Grimsky's internal readiness assessment as an independent certification.
+
+### Readiness Engine integration
+
+Grimsky Trust should consume approved and appropriately verified outputs from the Readiness Engine.
+
+It must not create an artificial seventh readiness dimension.
+
+Trust center publication or completion of a public profile must not automatically increase organizational readiness.
+
+Approved external information should be derived from authorized assessment findings and verified organizational records.
+
+### Expected module output
+
+A credible, controlled and appropriately verified external representation of the organization's governance and compliance practices.
+
+---
+
+# PART III — INTEGRATED DATA ARCHITECTURE
+
+## 14. Establish a shared organizational data layer
+
+All five modules must use a common organizational data model.
+
+Create or extend the following core entities:
+
+- Organization.
+- Organizational Unit.
+- User.
+- Role.
+- Framework.
+- Regulatory Obligation.
+- Control.
+- Obligation-Control Mapping.
+- Assessment.
+- Assessment Methodology.
+- Readiness Dimension.
+- Assessment Indicator.
+- Assessment Observation.
+- Indicator Score.
+- Evidence Record.
+- Evidence Review.
+- Control Test.
+- Risk.
+- Risk Treatment.
+- Vendor.
+- Policy.
+- Policy Version.
+- Training Requirement.
+- Training Record.
+- Governance Responsibility.
+- Incident.
+- Remediation Action.
+- Readiness Gate.
+- Readiness Result.
+- Audit Engagement.
+- Advisor Review.
+- Trust Disclosure.
+- Activity Record.
+
+Each entity must have a persistent unique identifier.
+
+Preserve existing application identifiers where possible.
+
+Establish relationships between entities rather than duplicating information across modules.
+
+## 15. Implement a common control architecture
+
+Develop a centralized control library accessible across the entire platform.
+
+A control may be associated with:
+
+- Multiple regulatory frameworks.
+- Multiple regulatory obligations.
+- Multiple risks.
+- Multiple policies.
+- Multiple evidence records.
+- Multiple operational tests.
+- Multiple organizational units.
+- Multiple assessment indicators.
+
+A control must have one authoritative organizational record.
+
+Framework-specific obligations, scope differences, assessment findings and evidence requirements must remain separately identifiable.
+
+Do not assume that implementation of a common control automatically establishes compliance across every associated framework.
+
+## 16. Establish the assessment observation model
+
+Assessment observations should be the primary mechanism through which modules contribute information to the Readiness Engine.
+
+Each observation must include:
+
+- Observation ID.
+- Organization ID.
+- Assessment ID.
+- Originating module.
+- Assessment dimension.
+- Assessment indicator.
+- Associated control or obligation.
+- Observation type.
+- Assessment result.
+- Evidence reference.
+- Verification status.
+- Reviewer.
+- Observation date.
+- Applicable assessment period.
+- Methodology version.
+- Assessment comments.
+
+Preserve the distinction between raw observations and calculated scores.
+
+The central engine must convert eligible observations into assessment indicator results according to defined scoring rubrics.
+
+Do not allow modules to directly overwrite aggregate readiness scores.
+
+## 17. Establish cross-module workflows
+
+Implement interconnected workflows across the platform.
+
+### Example 1: Policy approval
+
+When a policy is approved in Grimsky Govern:
+
+1. Update the policy record.
+2. Identify associated controls.
+3. Identify relevant regulatory obligations.
+4. Create an assessment reassessment request.
+5. Evaluate whether implementation criteria have been satisfied.
+6. Request supporting evidence where necessary.
+7. Recalculate affected readiness dimensions when sufficient assessment information exists.
+8. Update the organizational readiness profile.
+
+### Example 2: Critical control test failure
+
+When a critical control fails testing in Grimsky Assurance:
+
+1. Record the test result.
+2. Identify the associated control.
+3. Identify affected frameworks.
+4. Identify related risks.
+5. Update the operational effectiveness assessment.
+6. Create or update a risk record.
+7. Evaluate mandatory readiness gates.
+8. Generate a remediation action.
+9. Notify the responsible owner and authorized advisor.
+10. Update the organizational readiness recommendation.
+
+### Example 3: Vendor risk assessment
+
+When a vendor assessment is completed in Grimsky Risk:
+
+1. Update the vendor risk profile.
+2. Identify associated organizational controls.
+3. Identify relevant obligations.
+4. Record the assessment evidence.
+5. Create treatment actions for material deficiencies.
+6. Trigger relevant readiness reassessments.
+7. Evaluate applicable readiness gates.
+
+### Example 4: Evidence expiration
+
+When mandatory evidence expires:
+
+1. Update the evidence status.
+2. Identify affected control assessments.
+3. Reassess evidence assurance.
+4. Reassess relevant readiness gates.
+5. Create an evidence renewal request.
+6. Notify responsible owners.
+7. Update the readiness recommendation where necessary.
+
+### Example 5: Regulatory change
+
+When a new regulatory obligation is introduced:
+
+1. Create a versioned obligation record.
+2. Determine organizational applicability.
+3. Identify related controls.
+4. Create an assessment requirement.
+5. Review regulatory coverage.
+6. Generate remediation actions where necessary.
+7. Update affected framework profiles.
+
+### Example 6: Trust disclosure approval
+
+When a disclosure is approved in Grimsky Trust:
+
+1. Verify the source organizational record.
+2. Verify publication authorization.
+3. Create a versioned disclosure record.
+4. Publish only approved information.
+5. Record the publication event.
+
+Do not increase readiness merely because information has been published.
+
+## 18. Establish an event and reassessment mechanism
+
+Create a centralized event-handling system.
+
+The system should recognize events such as:
+
+- ControlUpdated.
+- PolicyApproved.
+- EvidenceSubmitted.
+- EvidenceVerified.
+- EvidenceRejected.
+- EvidenceExpired.
+- ControlTestCompleted.
+- CriticalControlFailed.
+- RiskIdentified.
+- RiskTreatmentCompleted.
+- TrainingCompleted.
+- ObligationUpdated.
+- ApplicabilityApproved.
+- AdvisorReviewCompleted.
+- TrustDisclosureApproved.
+
+For each event:
+
+- Identify affected organizational records.
+- Determine affected assessment indicators.
+- Determine whether recalculation is appropriate.
+- Evaluate relevant readiness gates.
+- Update related dashboards.
+- Record an activity or audit-log entry.
+
+Ensure repeated events do not produce duplicate assessment observations or artificial score increases.
+
+---
+
+# PART IV — CENTRAL READINESS DASHBOARD
+
+## 19. Redesign the organizational dashboard
+
+The main client dashboard should become the central organizational readiness intelligence dashboard.
+
+It must provide an integrated view across all five modules.
+
+### Section A: Executive readiness overview
+
+Display:
+
+- Grimsky Readiness Index.
+- Readiness maturity classification.
+- Assessment completeness.
+- Assessment assurance.
+- Critical readiness blockers.
+- External-review preparation recommendation.
+- Last assessment date.
+- Methodology version.
+- Organizational assessment scope.
+
+### Section B: Six-dimensional readiness profile
+
+Display:
+
+- Interactive six-axis radar chart.
+- Six dimension performance cards.
+- Current scores.
+- Previous scores.
+- Target scores.
+- Progress over time.
+- Highest-priority dimension deficiencies.
+
+Allow users to drill down from each dimension into underlying indicators, observations, evidence and assessment records.
+
+### Section C: Five-module overview
+
+Create five interactive module cards:
+
+- Grimsky Assess.
+- Grimsky Risk.
+- Grimsky Govern.
+- Grimsky Assurance.
+- Grimsky Trust.
+
+Each module card should display relevant operational indicators rather than an artificial standalone readiness score.
+
+Examples:
+
+Grimsky Assess:
+
+- Applicable frameworks.
+- Assessed controls.
+- Open compliance gaps.
+
+Grimsky Risk:
+
+- Critical risks.
+- High residual risks.
+- Overdue treatments.
+
+Grimsky Govern:
+
+- Policies requiring review.
+- Outstanding governance actions.
+- Workforce compliance status.
+
+Grimsky Assurance:
+
+- Evidence awaiting verification.
+- Failed control tests.
+- Outstanding audit requirements.
+
+Grimsky Trust:
+
+- Approved disclosures.
+- Pending information requests.
+- Expiring external attestations.
+
+### Section D: Critical blockers
+
+Display unresolved mandatory readiness gates prominently.
+
+For each blocker show:
+
+- Description.
+- Associated framework.
+- Originating module.
+- Responsible owner.
+- Required action.
+- Priority.
+- Due date.
+- Verification status.
+
+### Section E: Unified action center
+
+Create a centralized action center aggregating remediation tasks from all five modules.
+
+Organize actions by:
+
+- Priority.
+- Due date.
+- Responsible owner.
+- Framework.
+- Originating module.
+- Readiness dimension.
+- Completion status.
+
+Avoid creating duplicate tasks when one remediation action addresses several obligations.
+
+### Section F: Framework-specific readiness
+
+Display framework-specific readiness profiles.
+
+Show:
+
+- Regulatory coverage.
+- Assessment completeness.
+- Relevant dimension performance.
+- Critical blockers.
+- Preparation recommendation.
+
+Allow users to navigate directly into the relevant framework assessment.
+
+### Section G: Organizational activity timeline
+
+Display recent significant events across the five modules.
+
+Include:
+
+- Assessment updates.
+- Evidence verification.
+- Risk treatment.
+- Policy approval.
+- Control testing.
+- Advisor reviews.
+- Approved disclosures.
+
+---
+
+# PART V — PLATFORM NAVIGATION AND USER EXPERIENCE
+
+## 20. Establish unified primary navigation
+
+Redesign the main application sidebar to reflect the new modular architecture.
+
+Primary navigation should contain:
+
+- Executive Overview.
+- Grimsky Assess.
+- Grimsky Risk.
+- Grimsky Govern.
+- Grimsky Assurance.
+- Grimsky Trust.
+- Action Center.
+- Reports and Analytics.
+- My Grimsky Advisor.
+- Settings.
+
+Use expandable secondary navigation within each module.
+
+Do not display every feature as a separate item at the primary navigation level.
+
+Provide consistent breadcrumbs, search, page titles and contextual navigation.
+
+Users must be able to move between related controls, risks, policies, evidence records and regulatory obligations without losing their organizational context.
+
+## 21. Maintain consistent module design
+
+Use a consistent application design system across all five modules.
+
+Maintain:
+
+- Existing Grimsky navy-blue and white branding.
+- Professional enterprise typography.
+- Consistent spacing.
+- Clear data hierarchy.
+- Accessible charts.
+- Standardized tables.
+- Consistent filters.
+- Common status classifications.
+- Consistent forms.
+- Reusable cards.
+- Standardized detail views.
+
+Each module may have a recognizable icon and subtle identifying accent, but the overall platform must remain visually coherent.
+
+Do not make the five modules appear to be unrelated applications.
+
+---
+
+# PART VI — ADVISOR, AUDITOR AND COMMERCIAL INFRASTRUCTURE
+
+## 22. Establish the Grimsky Advisor Console
+
+Retain and enhance the existing advisor workspace as the internal professional services infrastructure of Grimsky.
+
+The Advisor Console must not be treated as one of the five client-facing product modules.
+
+It should operate across the entire platform.
+
+Include:
+
+- Client portfolio management.
+- Organizational readiness comparisons.
+- Client onboarding.
+- Engagement management.
+- Assessment oversight.
+- Methodology administration.
+- Evidence review.
+- Risk review.
+- Governance assessment.
+- Audit preparation oversight.
+- Advisor assignments.
+- Project milestones.
+- Client deliverables.
+- Assessment approval.
+- Remediation monitoring.
+- Portfolio reporting.
+
+Allow authorized advisors to navigate between all five modules for an assigned organization.
+
+Provide role-based access restrictions and ensure advisors cannot access organizations to which they have not been assigned.
+
+## 23. Maintain the auditor portal
+
+Retain the independent auditor experience.
+
+The auditor portal should provide controlled access to relevant organizational records, approved evidence, testing results and audit preparation materials.
+
+Auditors should receive access only to explicitly authorized engagement scopes.
+
+Maintain a clear distinction between:
+
+- Client assessments.
+- Grimsky advisory assessments.
+- Independent auditor findings.
+- External certifications and attestations.
+
+Auditor access must not automatically grant administrative rights over the client's organization.
+
+## 24. Maintain commercial operations
+
+Retain commercial administration functionality separately from the assessment methodology.
+
+Include:
+
+- Subscription plans.
+- Module entitlements.
+- Client contracts.
+- Advisory engagements.
+- Billing records.
+- Invoices.
+- Payment integration interfaces.
+- Commercial reporting.
+
+Commercial subscription levels must not influence the scientific integrity of assessment scores.
+
+If access restrictions prevent a client from completing part of an assessment, clearly identify the resulting assessment limitation.
+
+Do not treat inaccessible or unassessed requirements as satisfied.
+
+---
+
+# PART VII — SECURITY, TRACEABILITY AND METHODOLOGICAL INTEGRITY
+
+## 25. Implement data integrity and access controls
+
+Design the platform for:
+
+- Organization-level data isolation.
+- Role-based access.
+- Least-privilege permissions.
+- Secure evidence handling.
+- Reviewer authorization.
+- Controlled external disclosure.
+- Version history.
+- Activity logging.
+- Assessment traceability.
+
+Distinguish prototype functionality from production security functionality.
+
+Do not claim that authentication, encryption, tenant isolation or external integrations are production-ready unless they are actually implemented and tested.
+
+## 26. Establish explainable scoring
+
+Every readiness result must be explainable.
+
+For each displayed score allow authorized users to inspect:
+
+- Assessment methodology.
+- Dimension weight.
+- Applicable indicators.
+- Raw assessment results.
+- Indicator weights.
+- Supporting evidence.
+- Verification status.
+- Missing information.
+- Calculation details.
+- Relevant readiness gates.
+- Reviewer information.
+- Assessment date.
+
+Create a dedicated page titled:
+
+"How Grimsky Readiness Is Calculated."
+
+Explain the distinction between the five operational modules and the six assessment dimensions.
+
+## 27. Establish historical assessment records
+
+Maintain snapshots of organizational readiness over time.
+
+Store:
+
+- Overall readiness score.
+- Dimension scores.
+- Framework-specific scores.
+- Assessment completeness.
+- Assessment assurance.
+- Readiness gate results.
+- Methodology version.
+- Framework version.
+- Assessment period.
+- Reviewer approval status.
+
+Allow historical comparisons without overwriting completed assessment records.
+
+Flag comparisons where changes in assessment scope or methodology limit comparability.
+
+---
+
+# PART VIII — DEVELOPMENT SEQUENCE
+
+## 28. Implement the architecture incrementally
+
+Follow the sequence below.
+
+### Stage 1: Application inventory
+
+Inspect the existing Grimsky Readiness application.
+
+Identify:
+
+- Existing components.
+- Existing workflows.
+- Existing data structures.
+- Existing scoring functions.
+- Existing dependencies.
+- Duplicate functionality.
+- Simulated versus functional features.
+
+Produce a concise implementation inventory before making major changes.
+
+### Stage 2: Shared data infrastructure
+
+Develop or extend the common organizational data model.
+
+Establish relationships between controls, obligations, risks, policies, evidence, tests and assessments.
+
+Preserve existing application data where possible.
+
+### Stage 3: Central Readiness Engine
+
+Implement:
+
+- Assessment methodology configuration.
+- Indicator scoring.
+- Six-dimensional calculations.
+- Aggregate readiness calculations.
+- Assessment completeness.
+- Assessment assurance.
+- Criticality rules.
+- Mandatory readiness gates.
+- Framework-specific assessment profiles.
+- Score explanation functionality.
+
+Develop automated tests for the calculation and decision logic.
+
+### Stage 4: Modular reorganization
+
+Reorganize existing features into:
+
+- Grimsky Assess.
+- Grimsky Risk.
+- Grimsky Govern.
+- Grimsky Assurance.
+- Grimsky Trust.
+
+Reuse working components.
+
+Maintain compatibility with existing user workflows.
+
+### Stage 5: Cross-module integration
+
+Implement:
+
+- Shared records.
+- Cross-module navigation.
+- Assessment observations.
+- Event-driven reassessment.
+- Unified remediation actions.
+- Readiness gate updates.
+
+### Stage 6: Dashboard development
+
+Develop the central executive dashboard.
+
+Connect all charts, readiness scores, module summaries and recommendations to the actual application data and assessment engine.
+
+Do not use disconnected static scores.
+
+### Stage 7: Advisor and auditor integration
+
+Enhance the Advisor Console and Auditor Portal to use the same central organizational records and assessment results.
+
+### Stage 8: Testing and demonstration
+
+Create realistic fictional organizational demonstration scenarios.
+
+Test complete workflows across multiple modules.
+
+Clearly label all simulated information.
+
+---
+
+# PART IX — DEVELOPMENT ACCEPTANCE CRITERIA
+
+## 29. Required functional tests
+
+The enhanced application must demonstrate the following:
+
+### Test A: High readiness with critical failure
+
+An organization receives an aggregate readiness score above 90%.
+
+A mandatory critical control fails.
+
+The aggregate score remains appropriately calculated, but the external-review preparation recommendation is blocked.
+
+### Test B: Evidence verification
+
+Evidence submitted in Grimsky Assurance is associated with a control in Grimsky Assess.
+
+The evidence is initially unverified.
+
+After authorized review, the relevant evidence assurance indicator is reassessed.
+
+The central dashboard updates consistently.
+
+### Test C: Governance improvement
+
+A governance deficiency is identified in Grimsky Govern.
+
+A responsible owner is assigned.
+
+Supporting governance practices are implemented and reviewed.
+
+The relevant institutional maturity indicator is reassessed.
+
+The improvement is reflected in the central engine and assessment history.
+
+### Test D: Risk remediation
+
+A critical risk is identified in Grimsky Risk.
+
+A treatment plan is created and implemented.
+
+Effectiveness is verified.
+
+Residual risk is reassessed.
+
+Any associated readiness gates are reevaluated.
+
+### Test E: Evidence expiration
+
+Previously verified mandatory evidence expires.
+
+The platform updates its status and reevaluates affected readiness indicators and gates.
+
+### Test F: Multiple regulatory frameworks
+
+A common control supports multiple frameworks.
+
+The platform maintains one organizational control record while preserving framework-specific assessment requirements.
+
+The enterprise assessment does not artificially double-count the control.
+
+### Test G: Incomplete assessment
+
+An organization has high scores on a limited number of completed indicators.
+
+The system must not interpret missing assessments as successful implementation.
+
+Display a provisional result or insufficient-data status.
+
+### Test H: External trust disclosure
+
+An approved assessment result is used to create a disclosure within Grimsky Trust.
+
+Only authorized information becomes externally accessible.
+
+The disclosure itself does not increase the readiness score.
+
+### Test I: Historical methodology preservation
+
+A completed assessment uses methodology version 1.
+
+A subsequent assessment uses methodology version 2.
+
+Both historical records remain available with their original calculation rules.
+
+### Test J: Unified remediation
+
+One remediation action addresses several controls, risks and regulatory obligations.
+
+The platform displays one coordinated action with multiple relationships rather than duplicate tasks.
+
+## 30. Final implementation requirements
+
+The completed development must establish:
+
+- One integrated Grimsky Readiness platform.
+- One central Grimsky Readiness Engine.
+- One shared organizational data infrastructure.
+- Six independently measurable dimensions of readiness.
+- Five interconnected client-facing product modules.
+- A unified executive dashboard.
+- A centralized action center.
+- An integrated Advisor Console.
+- A controlled Auditor Portal.
+- Separate commercial administration.
+- Explainable and traceable assessment results.
+
+Prioritize functional architecture, methodological integrity and interconnected workflows over adding decorative interface elements.
+
+Do not remove existing useful prototype capabilities unnecessarily.
+
+Do not fabricate verified assessments, production integrations or historical results.
+
+Label all demonstration data and incomplete features appropriately.
+
+Where full production functionality cannot yet be implemented, create clearly defined interfaces, documented limitations and development-ready placeholders.
+
+At the end of implementation, provide a summary of:
+
+1. Changes implemented.
+2. Existing functionality preserved.
+3. New data structures introduced.
+4. Readiness Engine calculations implemented.
+5. Cross-module workflows implemented.
+6. Tests completed and their results.
+7. Remaining technical dependencies.
+8. Simulated functionality requiring production integration.
+9. Security and methodological validation requirements.
+10. Recommended next development stage.
+
+The final product should establish Grimsky Readiness as a unified, technology-enabled governance, risk, compliance and institutional assurance platform, with proprietary organizational assessment intelligence at its core.
