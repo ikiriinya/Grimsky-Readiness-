@@ -1,12 +1,16 @@
 // ==============================================================================
-// GRIMSKY READINESS — Shared Frontend Supabase Client & Demonstration Auth Helper
+// GRIMSKY READINESS — Shared Browser Supabase Auth Client & Isolated Demo Helper
 // Founder & Lead Architect: Caroline Ikiriinya
 //
-// Design Rules:
+// Security Design Rules:
+// - Single shared @supabase/supabase-js browser client (PKCE flow, auto-refresh).
 // - Never hardcodes fake Supabase URLs or mock API keys as live credentials.
-// - Never accepts or exposes secret / service_role keys in frontend code.
-// - Separates Demonstration Mode (prototype role-switching JWT) from real
-//   Supabase client initialization.
+// - Strictly blocks service_role / sb_secret_ keys in browser code.
+// - Live authenticated API calls send ONLY the real Supabase Bearer access token
+//   and selected workspace ID hint (authorization is resolved server-side from
+//   verified tokens and database records, never client role headers).
+// - Demonstration authentication is strictly isolated to explicit development
+//   preview mode and tagged `aud: 'demonstration'`.
 // ==============================================================================
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
@@ -52,9 +56,9 @@ function isSafeHttpsSupabaseUrl(rawUrl?: string): boolean {
 }
 
 /**
- * Initializes the shared browser @supabase/supabase-js client strictly from
+ * Initializes the single shared browser @supabase/supabase-js client strictly from
  * verified public config (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY).
- * Returns null if unconfigured or if an unsafe secret key is detected.
+ * Uses PKCE flow for secure email callbacks, invitations, and password recovery.
  */
 export function initializeBrowserSupabaseClient(
   url?: string,
@@ -69,9 +73,11 @@ export function initializeBrowserSupabaseClient(
   if (!browserSupabaseClient || configuredProjectHost !== parsed.host) {
     browserSupabaseClient = createClient(normalizedUrl, publishableKey!.trim(), {
       auth: {
+        flowType: 'pkce',
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: false,
+        detectSessionInUrl: true,
+        storageKey: 'grimsky-readiness-auth',
       },
     });
     configuredProjectHost = parsed.host;
@@ -80,7 +86,7 @@ export function initializeBrowserSupabaseClient(
   return browserSupabaseClient;
 }
 
-// Optional immediate initialization only if explicit public Vite build-time vars exist
+// Optional immediate initialization if explicit public Vite build-time vars exist
 const buildTimeUrl = (import.meta as any).env?.VITE_SUPABASE_URL as string | undefined;
 const buildTimePublishableKey = (
   (import.meta as any).env?.VITE_SUPABASE_PUBLISHABLE_KEY ||
@@ -92,19 +98,19 @@ export const supabase: SupabaseClient | null = initializeBrowserSupabaseClient(
   buildTimePublishableKey
 );
 
-/**
- * Returns the active browser Supabase client if initialized, or null when in
- * Demonstration Mode / unconfigured state.
- */
 export function getSupabaseClient(): SupabaseClient | null {
   return browserSupabaseClient;
+}
+
+export function getConfiguredSupabaseHost(): string | null {
+  return configuredProjectHost;
 }
 
 let hydrationPromise: Promise<SupabaseClient | null> | null = null;
 
 /**
- * Hydrates the single shared browser Supabase client using the server's validated public
- * connection config (never exposes secret keys, service-role keys, DB passwords, or Gemini API keys).
+ * Safely hydrates the single shared browser Supabase client from the server's
+ * public config endpoint (returns ONLY public HTTPS URL + publishable key).
  */
 export async function hydrateBrowserSupabaseClient(): Promise<SupabaseClient | null> {
   if (browserSupabaseClient) return browserSupabaseClient;
@@ -130,26 +136,23 @@ export async function hydrateBrowserSupabaseClient(): Promise<SupabaseClient | n
 }
 
 /**
- * Maps the 4 UI user perspectives to the database MembershipRole
+ * Isolated Development Demonstration Mode helper ONLY.
+ * Never used when a live Supabase session is active.
  */
 export function mapPerspectiveToRole(perspective: UserPerspectiveRole): MembershipRole {
   switch (perspective) {
     case 'ADVISOR':
-      return 'OWNER'; // Advisory partner (Caroline Ikiriinya) with full platform and client oversight
+      return 'OWNER';
     case 'CLIENT':
-      return 'OWNER'; // Client organization admin / compliance owner
+      return 'OWNER';
     case 'AUDITOR':
-      return 'AUDITOR'; // External CPA or ISO auditor with scoped read-only access
+      return 'AUDITOR';
     case 'STAFF':
-      return 'VIEWER'; // Internal team member / employee with read-only posture & training acknowledgment
+      return 'VIEWER';
   }
 }
 
-/**
- * Generates a Demonstration Mode prototype JWT session for the selected perspective & tenant.
- * Clearly tagged as demonstration mode (not a live Supabase Auth token).
- */
-export function generateJwtSession(
+export function generateIsolatedDemoSession(
   perspective: UserPerspectiveRole,
   tenantId: string
 ): JwtSession {
@@ -157,24 +160,24 @@ export function generateJwtSession(
 
   const userProfiles: Record<UserPerspectiveRole, { id: string; email: string; fullName: string }> = {
     ADVISOR: {
-      id: 'usr-adv-001',
-      email: 'caroline.ikiriinya@grimsky.com',
-      fullName: 'Caroline Ikiriinya (Lead Partner)',
+      id: 'demo-adv-001',
+      email: 'advisor.preview@grimsky-demo.invalid',
+      fullName: 'Caroline Ikiriinya (Demo Advisor Preview)',
     },
     CLIENT: {
-      id: 'usr-cli-002',
-      email: 'security.lead@client-domain.com',
-      fullName: 'Alex Vance (Client Compliance Lead)',
+      id: 'demo-cli-002',
+      email: 'client.admin@grimsky-demo.invalid',
+      fullName: 'Alex Vance (Demo Client Admin)',
     },
     AUDITOR: {
-      id: 'usr-aud-003',
-      email: 'lead.assessor@schellman.com',
-      fullName: 'David Sterling (Schellman & Co. Lead Assessor)',
+      id: 'demo-aud-003',
+      email: 'auditor.preview@grimsky-demo.invalid',
+      fullName: 'David Sterling (Demo External Auditor)',
     },
     STAFF: {
-      id: 'usr-stf-004',
-      email: 'engineering.staff@client-domain.com',
-      fullName: 'Sarah Chen (Staff Software Engineer)',
+      id: 'demo-stf-004',
+      email: 'staff.preview@grimsky-demo.invalid',
+      fullName: 'Sarah Chen (Demo Staff Viewer)',
     },
   };
 
@@ -192,14 +195,12 @@ export function generateJwtSession(
     name: user.fullName,
     iat: now,
     exp: exp,
-    iss: configuredProjectHost
-      ? `https://${configuredProjectHost}/auth/v1`
-      : 'grimsky-readiness-demonstration-mode',
+    iss: 'grimsky-readiness-isolated-demo-mode',
   };
 
-  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '');
+  const header = btoa(JSON.stringify({ alg: 'none', typ: 'JWT' })).replace(/=/g, '');
   const payload = btoa(JSON.stringify(claims)).replace(/=/g, '');
-  const signature = 'grimsky_demonstration_signature';
+  const signature = 'isolated_demo_non_live';
   const token = `${header}.${payload}.${signature}`;
 
   return {
@@ -209,26 +210,41 @@ export function generateJwtSession(
       email: user.email,
       fullName: user.fullName,
       role: perspective,
-      backendRole: backendRole,
+      backendRole,
     },
     tenantId,
     claims,
   };
 }
 
+// Legacy alias kept for compatibility with isolated demo utilities
+export const generateJwtSession = generateIsolatedDemoSession;
+
 /**
- * Universal authenticated fetch helper that attaches active session headers
+ * Authenticated fetch helper:
+ * - In LIVE_SUPABASE mode: sends ONLY the real Supabase Bearer access token and
+ *   active organization ID hint (never sends client-claimed role headers).
+ * - In ISOLATED_DEMO mode: marks request explicitly with `x-grimsky-demo-mode: true`.
  */
 export async function fetchWithAuth(
   url: string,
   session: JwtSession,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  authMode: 'LIVE_SUPABASE' | 'ISOLATED_DEMO' = 'LIVE_SUPABASE'
 ): Promise<Response> {
   const headers = new Headers(options.headers || {});
-  headers.set('Authorization', `Bearer ${session.token}`);
-  headers.set('x-organization-id', session.tenantId);
-  headers.set('x-user-role', session.user.backendRole);
-  headers.set('x-user-perspective', session.user.role);
+  if (session.token) {
+    headers.set('Authorization', `Bearer ${session.token}`);
+  }
+  if (session.tenantId) {
+    headers.set('x-organization-id', session.tenantId);
+  }
+
+  if (authMode === 'ISOLATED_DEMO') {
+    headers.set('x-grimsky-demo-mode', 'true');
+    headers.set('x-user-role', session.user.backendRole);
+    headers.set('x-user-perspective', session.user.role);
+  }
 
   return fetch(url, {
     ...options,

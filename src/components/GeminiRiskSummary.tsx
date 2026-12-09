@@ -52,6 +52,15 @@ export interface RiskAnalysisData {
   generatedAt?: string;
   modelUsed?: string;
   isFallback?: boolean;
+  aiGovernance?: {
+    aiGenerated: boolean;
+    requiresHumanReview: boolean;
+    authoritativeComplianceDecision: boolean;
+    replacesGramMethodologyScore: boolean;
+    useCase: string;
+    promptInjectionSanitized: boolean;
+    disclaimer: string;
+  };
 }
 
 export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
@@ -60,7 +69,7 @@ export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
   onNavigateToControl,
   onNavigateToTelemetry,
 }) => {
-  const { currentOrg, perspective, backendRole } = useAuthSession();
+  const { currentOrg, fetchApi } = useAuthSession();
   const [analysisData, setAnalysisData] = useState<RiskAnalysisData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,13 +127,10 @@ export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
       setError(null);
 
       try {
-        const response = await fetch('/api/v1/compliance/risk-summary', {
+        const response = await fetchApi('/api/v1/compliance/risk-summary', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-organization-id': currentOrg.id,
-            'x-user-role': backendRole,
-            'x-user-perspective': perspective,
           },
           body: JSON.stringify({
             organizationName: currentOrg.name,
@@ -146,7 +152,7 @@ export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
         setIsLoading(false);
       }
     },
-    [failingControlsContext, currentOrg, perspective, backendRole]
+    [failingControlsContext, currentOrg, fetchApi]
   );
 
   // Clear stale cached UI state if organization changes; user triggers synthesis on demand to preserve quota
@@ -164,10 +170,11 @@ export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
       )
       .join('\n\n');
 
-    const fullText = `GRIMSKY READINESS — EXECUTIVE RISK SUMMARY & REMEDIATION PLAN
+    const fullText = `GRIMSKY READINESS — AI-GENERATED ADVISORY RISK SUMMARY (REQUIRES HUMAN REVIEW)
 Organization: ${currentOrg.name}
 Model: ${analysisData.modelUsed || 'gemini-4-hydrogen'}
-Urgency: ${analysisData.urgencyLevel} (Audit Risk Index: ${analysisData.overallRiskScore}/100)
+Advisory Note: AI-generated draft for human review only. Official readiness scores remain governed by the Grimsky Readiness Engine.
+Urgency: ${analysisData.urgencyLevel} (Advisory Index: ${analysisData.overallRiskScore}/100)
 Est. Remediation Timeframe: ${analysisData.estimatedRemediationDays} business days
 
 HEADLINE: ${analysisData.executiveHeadline}
@@ -312,6 +319,20 @@ ${suggestionsText}
           {/* Rendered Analysis */}
           {analysisData && (
             <div className="space-y-6">
+              {/* Mandatory AI Governance & Human Review Notice */}
+              <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-xs flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">
+                    AI-Generated Advisory Draft — Requires Human Review
+                  </div>
+                  <p className="text-[11px] text-amber-900 leading-relaxed">
+                    {analysisData.aiGovernance?.disclaimer ||
+                      'This summary is an AI-generated draft requiring review by an authorized Compliance Manager or Grimsky Advisor. It does not constitute compliance approval or replace the authoritative Grimsky Readiness Engine (GRAM) score.'}
+                  </p>
+                </div>
+              </div>
+
               {/* Executive Metadata KPI bar */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200/80 text-xs font-mono">
                 <div>

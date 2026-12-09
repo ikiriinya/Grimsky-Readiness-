@@ -214,6 +214,7 @@ interface GramAssessmentContextType {
     actorName: string
   ) => void;
   resetScenarios: () => void;
+  reinitializeForOrganization: (orgId: string, orgName: string, orgSlug: string) => void;
 }
 
 const GramAssessmentContext = createContext<GramAssessmentContextType | undefined>(undefined);
@@ -1719,6 +1720,34 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
     setUnifiedActions(INITIAL_UNIFIED_ACTIONS);
   }, []);
 
+  const reinitializeForOrganization = useCallback(
+    (orgId: string, orgName: string, orgSlug: string) => {
+      const fresh = buildDemonstrationScenarios();
+      const orgScopedScenarios: Record<string, GramAssessmentRecord> = {};
+      Object.entries(fresh).forEach(([key, rec]) => {
+        orgScopedScenarios[key] = {
+          ...rec,
+          organizationId: orgId,
+          organizationName: orgName,
+          organizationSlug: orgSlug,
+        };
+      });
+      setScenarios(orgScopedScenarios);
+      setActiveScope('ENTERPRISE');
+      setPolicies(INITIAL_POLICIES);
+      setGovernanceDomains(INITIAL_GOVERNANCE_DOMAINS);
+      setVendors(INITIAL_VENDORS);
+      setObligations(INITIAL_OBLIGATIONS);
+      setTrustDisclosures(INITIAL_TRUST_DISCLOSURES);
+      setInfoRequests(INITIAL_INFO_REQUESTS);
+      setEvidenceRequests(INITIAL_EVIDENCE_REQUESTS);
+      setObservations(INITIAL_OBSERVATIONS);
+      setEvents(INITIAL_EVENTS);
+      setUnifiedActions(INITIAL_UNIFIED_ACTIONS);
+    },
+    []
+  );
+
   const evaluation = useMemo(
     () => evaluateGramAssessment(activeAssessment, methodologyConfig, activeScope),
     [activeAssessment, methodologyConfig, activeScope]
@@ -1778,6 +1807,7 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
         updateUnifiedActionStatus,
         updateStakeholderRequestStatus,
         resetScenarios,
+        reinitializeForOrganization,
       }}
     >
       {children}

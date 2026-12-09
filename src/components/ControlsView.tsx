@@ -35,6 +35,7 @@ export const ControlsView: React.FC<ControlsViewProps> = ({
   const [selectedFramework, setSelectedFramework] = useState<string>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [activeModalControl, setActiveModalControl] = useState<Control | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const categories = [
     'ALL',
@@ -81,6 +82,7 @@ export const ControlsView: React.FC<ControlsViewProps> = ({
     }
 
     setMutatingControlId(ctrl.id);
+    setErrorMessage(null);
     try {
       const res = await fetchApi(`/api/v1/controls/${ctrl.id}`, {
         method: 'PATCH',
@@ -102,7 +104,7 @@ export const ControlsView: React.FC<ControlsViewProps> = ({
         );
       }
     } catch (err: any) {
-      alert(`Network error updating control: ${err.message}`);
+      setErrorMessage(`Network error updating control: ${err.message}`);
     } finally {
       setMutatingControlId(null);
     }
@@ -211,6 +213,18 @@ export const ControlsView: React.FC<ControlsViewProps> = ({
           </select>
         </div>
       </div>
+
+      {errorMessage && (
+        <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-medium flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+          <button onClick={() => setErrorMessage(null)} className="text-rose-600 hover:text-rose-900">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Controls Grid */}
       {loading ? (

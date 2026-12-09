@@ -33,6 +33,7 @@ export const EvidenceLockerView: React.FC<EvidenceLockerViewProps> = ({
   );
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [previewItem, setPreviewItem] = useState<EvidenceItem | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   // Upload Form State
   const [uploadControlId, setUploadControlId] = useState<string>(controls[0]?.id || 'ctrl-gov-01');
@@ -112,9 +113,13 @@ export const EvidenceLockerView: React.FC<EvidenceLockerViewProps> = ({
       } else {
         setEvidence([data.evidence, ...evidence]);
         setShowUploadModal(false);
+        setStatusNotice({
+          tone: 'info',
+          text: `Artifact "${data.evidence.originalFilename}" recorded with status ${data.evidence.status}. Independent verification is required before audit sign-off.`,
+        });
       }
     } catch (err: any) {
-      alert(`Upload error: ${err.message}`);
+      setStatusNotice({ tone: 'error', text: `Upload error: ${err.message}` });
     } finally {
       setUploading(false);
     }
@@ -211,6 +216,24 @@ export const EvidenceLockerView: React.FC<EvidenceLockerViewProps> = ({
         </div>
       </div>
 
+      {statusNotice && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+            statusNotice.tone === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-blue-50 border-blue-200 text-[#00205b]'
+          }`}
+        >
+          <span>{statusNotice.text}</span>
+          <button
+            onClick={() => setStatusNotice(null)}
+            className="text-xs font-semibold underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Evidence Table */}
       {loading ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500 space-y-3">
@@ -276,7 +299,13 @@ export const EvidenceLockerView: React.FC<EvidenceLockerViewProps> = ({
                     </td>
 
                     <td className="py-3 px-4">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-emerald-100 text-emerald-800">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
+                          item.status === 'VERIFIED' || item.status === 'APPROVED'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
                         <CheckCircle2 className="w-3 h-3" />
                         {item.status}
                       </span>
@@ -290,14 +319,19 @@ export const EvidenceLockerView: React.FC<EvidenceLockerViewProps> = ({
                         <button
                           onClick={() => setPreviewItem(item)}
                           className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors"
-                          title="Inspect S3 Metadata"
+                          title="Inspect Storage Metadata"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => alert(`Simulated S3 pre-signed download for ${item.originalFilename}`)}
+                          onClick={() =>
+                            setStatusNotice({
+                              tone: 'info',
+                              text: `Private signed download URL for "${item.originalFilename}" requires live Supabase Storage bucket provisioning (non-public bucket, short-lived TTL).`,
+                            })
+                          }
                           className="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-md transition-colors"
-                          title="Download S3 Object"
+                          title="Request Signed Download URL"
                         >
                           <Download className="w-4 h-4" />
                         </button>

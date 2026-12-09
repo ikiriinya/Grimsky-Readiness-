@@ -33,6 +33,7 @@ export type PrimaryNavSection =
   | 'ACTION_CENTER'
   | 'REPORTS'
   | 'ADVISOR_CONSOLE'
+  | 'AUDITOR_PORTAL'
   | 'SETTINGS';
 
 export type GreEventType =

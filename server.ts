@@ -5,8 +5,8 @@
 // ==============================================================================
 
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { Request, Response } from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
   readAndValidateSupabaseEnv,
@@ -23,6 +23,18 @@ import {
   evidenceLockerMiddleware,
   AuthenticatedEvidenceRequest,
 } from './src/middleware/evidenceLockerMiddleware';
+import {
+  resolveServerAuthContext,
+  requireAuthenticated,
+  GrimskyAuthenticatedRequest,
+} from './src/middleware/authMiddleware';
+import { createIamRouter } from './src/services/iamRoutes';
+import { createPlatformCoreRouter } from './src/services/platformCoreRoutes';
+import { createExternalAssuranceRouter } from './src/services/externalAssuranceRoutes';
+import { safeAiGovernanceService } from './src/services/aiGovernanceService';
+import { workflowEngine } from './src/services/workflowEngine';
+import { dataGovernanceAndDocumentsService } from './src/services/dataGovernanceAndDocumentsService';
+import { deriveAdministrativeTier } from './src/config/rbacPolicy';
 import {
   runAwsTelemetryWorker,
   runGitHubTelemetryWorker,
@@ -53,64 +65,108 @@ async function startServer() {
   let serverRisks = [...INITIAL_RISKS];
   let serverAuditLogs = [...INITIAL_AUDIT_LOGS];
 
-  // Helper: Extract tenant and role from request headers
-  const getAuthContext = (req: Request) => {
-    const authHeader = req.headers['authorization'] || '';
-    const orgId = (req.headers['x-organization-id'] as string) || serverOrganizations[0].id;
-    const role = (req.headers['x-user-role'] as string) || 'VIEWER';
-    const perspective = (req.headers['x-user-perspective'] as string) || 'STAFF';
+  // Mount verified authentication context middleware across all /api/v1 endpoints
+  app.use('/api/v1', resolveServerAuthContext);
 
+  // Mount Identity & Access Management (IAM), Invitation & Access Request routes
+  app.use('/api/v1', createIamRouter());
+
+  // Mount Pre-Backend Stabilized Platform Core Services (Knowledge, Workflows, Approvals, Documents, Governance)
+  app.use('/api/v1/platform', createPlatformCoreRouter());
+
+  // Mount Independent External Assurance & Auditor Portal Services
+  app.use('/api/v1/external-assurance', createExternalAssuranceRouter());
+
+  // Helper: Extract verified auth context (never trusts forged client role headers on live requests)
+  const getVerifiedAuth = (req: GrimskyAuthenticatedRequest) => {
+    const auth = req.grimskyAuth;
+    if (!auth || !auth.authenticated) {
+      return {
+        authenticated: false,
+        authMode: 'LIVE_SUPABASE' as const,
+        orgId: serverOrganizations[0].id,
+        role: 'VIEWER' as const,
+        perspective: 'STAFF' as const,
+        isPlatformAdmin: false,
+        email: '',
+        fullName: 'Unauthenticated',
+      };
+    }
     return {
-      authHeader,
-      orgId,
-      role,
-      perspective,
+      authenticated: true,
+      authMode: auth.authMode,
+      orgId: auth.organizationId || serverOrganizations[0].id,
+      role: auth.legacyRole,
+      perspective: auth.perspective,
+      isPlatformAdmin: auth.isPlatformAdmin,
+      email: auth.email,
+      fullName: auth.fullName,
     };
   };
 
   // ============================================================================
   // SESSION & PROFILE ROUTE
   // ============================================================================
-  app.get('/api/v1/session', (req: Request, res: Response) => {
-    const { orgId, role, perspective, authHeader } = getAuthContext(req);
-    const org = serverOrganizations.find((o) => o.id === orgId) || serverOrganizations[0];
+  app.get('/api/v1/session', (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth;
+    if (!auth || !auth.authenticated) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication Required',
+        message: 'Sign in with a valid Grimsky Readiness session.',
+      });
+    }
+    const org =
+      serverOrganizations.find((o) => o.id === auth.organizationId) || serverOrganizations[0];
 
     return res.json({
       success: true,
+      authMode: auth.authMode,
       activeUser: {
-        id: `usr-${perspective.toLowerCase()}-01`,
-        perspective,
-        backendRole: role,
+        id: auth.userProfileId || auth.authUserId,
+        authUserId: auth.authUserId,
+        email: auth.email,
+        fullName: auth.fullName,
+        perspective: auth.perspective,
+        backendRole: auth.legacyRole,
+        effectiveRole: auth.effectiveRole,
+        isPlatformAdmin: auth.isPlatformAdmin,
+        aal: auth.aal,
         tenantId: org.id,
         tenantName: org.name,
       },
       jwtClaims: {
-        sub: `usr-${perspective.toLowerCase()}-01`,
-        role: role,
-        user_perspective: perspective,
+        sub: auth.authUserId,
+        role: auth.effectiveRole,
+        user_perspective: auth.perspective,
         org_id: org.id,
-        aud: 'authenticated',
-        iss: 'https://grimsky-readiness.supabase.co/auth/v1',
+        aal: auth.aal,
+        aud: auth.authMode === 'LIVE_SUPABASE' ? 'authenticated' : 'demonstration',
       },
     });
   });
 
   // ============================================================================
-  // ORGANIZATIONS ROUTES
+  // ORGANIZATIONS ROUTES (AUTHENTICATED & SCOPED TO AUTHORIZED WORKSPACES)
   // ============================================================================
-  app.get('/api/v1/organizations', (req: Request, res: Response) => {
+  app.get('/api/v1/organizations', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    const allowedOrgs = auth.isPlatformAdmin
+      ? serverOrganizations
+      : serverOrganizations.filter(
+          (o) => auth.authorizedOrganizationIds.includes(o.id) || o.id === auth.organizationId
+        );
     return res.json({
       success: true,
-      organizations: serverOrganizations,
+      organizations: allowedOrgs,
     });
   });
 
   // ============================================================================
-  // CONTROLS & DYNAMIC COMPLIANCE MAPPING ROUTES
+  // CONTROLS & DYNAMIC COMPLIANCE MAPPING ROUTES (AUTHENTICATED & TENANT-SCOPED)
   // ============================================================================
-  app.get('/api/v1/controls', (req: Request, res: Response) => {
-    const { orgId } = getAuthContext(req);
-    // Return controls with evidence count calculation
+  app.get('/api/v1/controls', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { orgId } = getVerifiedAuth(req);
     const controlsWithCounts = serverControls.map((ctrl) => {
       const count = serverEvidence.filter(
         (e) => e.organizationId === orgId && e.controlId === ctrl.id
@@ -123,13 +179,15 @@ async function startServer() {
 
     return res.json({
       success: true,
+      organizationId: orgId,
       count: controlsWithCounts.length,
       controls: controlsWithCounts,
     });
   });
 
-  app.patch('/api/v1/controls/:id', (req: Request, res: Response) => {
-    const { role, orgId, perspective } = getAuthContext(req);
+  app.patch('/api/v1/controls/:id', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { role, perspective, orgId, email, fullName } = getVerifiedAuth(req);
+    const auth = req.grimskyAuth!;
     const controlId = req.params.id;
 
     // RBAC: STAFF (Viewer) and AUDITOR cannot mutate controls
@@ -142,7 +200,16 @@ async function startServer() {
       });
     }
 
-    const { status, implementationNotes } = req.body;
+    const parsedBody = ControlStatusUpdateSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid Control Status Update',
+        details: parsedBody.error.flatten(),
+      });
+    }
+
+    const { status } = parsedBody.data;
     const ctrlIndex = serverControls.findIndex((c) => c.id === controlId);
 
     if (ctrlIndex === -1) {
@@ -155,16 +222,43 @@ async function startServer() {
       lastTestedAt: new Date().toISOString().slice(0, 10),
     };
 
-    // Log mutation in audit trail
+    const tier = deriveAdministrativeTier({
+      isPlatformAdmin: auth.isPlatformAdmin,
+      isGrimskyAdvisor: auth.isGrimskyAdvisor,
+      userCategory: auth.userCategory,
+    });
+
+    // Coordinate cross-module impact through idempotent Workflow Engine
+    workflowEngine.processEvent(
+      {
+        eventId: `evt-ctrl-${Date.now()}`,
+        idempotencyKey: `ctrl-status:${orgId}:${controlId}:${status}:${new Date().toISOString().slice(0, 13)}`,
+        eventType:
+          status === 'NOT_STARTED' && serverControls[ctrlIndex].automatedHealth === 'FAILING'
+            ? 'CRITICAL_CONTROL_FAILED'
+            : 'CONTROL_IMPLEMENTATION_CHANGED',
+        actorUserId: auth.userProfileId || auth.authUserId,
+        actorEmail: email,
+        actorRole: auth.effectiveRole,
+        organizationId: orgId,
+        sourceModule: 'ASSESS',
+        sourceEntityType: 'OrganizationControl',
+        sourceEntityId: controlId,
+        payload: { code: serverControls[ctrlIndex].code, status },
+        occurredAt: new Date().toISOString(),
+      },
+      tier
+    );
+
     serverAuditLogs.unshift({
       id: `log-${Date.now()}`,
       timestamp: new Date().toISOString(),
-      actorName: `${perspective} User`,
+      actorName: fullName || `${perspective} User`,
       actorRole: role as any,
       action: 'CONTROL_STATUS_CHANGED',
       entityType: 'OrganizationControl',
       entityId: controlId,
-      ipAddress: '127.0.0.1',
+      ipAddress: 'server-verified',
       details: `Updated control ${serverControls[ctrlIndex].code.toUpperCase()} status to ${status}.`,
     });
 
@@ -176,13 +270,18 @@ async function startServer() {
   });
 
   // ============================================================================
-  // EVIDENCE LOCKER ROUTES (Hierarchical S3)
+  // EVIDENCE LOCKER ROUTES (PRIVATE STORAGE & UPLOAD-VS-VERIFICATION SEPARATION)
   // ============================================================================
-  app.get('/api/v1/evidence', (req: Request, res: Response) => {
-    const { orgId } = getAuthContext(req);
-    const tenantEvidence = serverEvidence.filter((e) => e.organizationId === orgId);
+  app.get('/api/v1/evidence', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { orgId, role } = getVerifiedAuth(req);
+    let tenantEvidence = serverEvidence.filter((e) => e.organizationId === orgId);
+    // External auditors only view independently verified/approved evidence artifacts
+    if (role === 'AUDITOR') {
+      tenantEvidence = tenantEvidence.filter((e) => e.status === 'APPROVED');
+    }
     return res.json({
       success: true,
+      organizationId: orgId,
       count: tenantEvidence.length,
       evidence: tenantEvidence,
     });
@@ -193,57 +292,76 @@ async function startServer() {
     evidenceLockerMiddleware,
     (req: AuthenticatedEvidenceRequest, res: Response) => {
       const validatedData = req.validatedEvidence;
-      const { role, perspective } = getAuthContext(req);
+      const { role, perspective, email, fullName } = getVerifiedAuth(req);
+      const auth = req.grimskyAuth!;
 
       const targetControl = serverControls.find((c) => c.id === validatedData.controlId);
 
+      // Strictly separate upload from independent verification (status starts PENDING_REVIEW)
+      const registered = dataGovernanceAndDocumentsService.registerUploadedDocument({
+        tenantId: validatedData.organizationId,
+        organizationId: validatedData.organizationId,
+        documentType: 'EVIDENCE_ARTIFACT',
+        title: `${targetControl ? targetControl.code.toUpperCase() : 'CTRL'} — ${validatedData.originalFilename}`,
+        originalFilename: validatedData.originalFilename,
+        mimeType: validatedData.mimeType,
+        fileSizeBytes: validatedData.fileSizeBytes,
+        sha256Checksum: validatedData.sha256Checksum,
+        ownerUserId: auth.userProfileId || auth.authUserId,
+        ownerEmail: email,
+        ownerName: fullName,
+        relatedControlIds: [validatedData.controlId],
+        expiresAt: validatedData.validUntil || new Date(Date.now() + 365 * 86400000).toISOString(),
+      });
+
       const newEvidenceItem = {
-        id: `ev-${Date.now()}`,
+        id: registered.document.id,
         organizationId: validatedData.organizationId,
         controlId: validatedData.controlId,
         controlCode: targetControl ? targetControl.code : 'ctrl',
         controlTitle: targetControl ? targetControl.title : 'Security Artifact',
-        s3Bucket: 'grimsky-compliance-evidence',
-        s3Key: validatedData.s3Key,
+        s3Bucket: registered.document.storageBucket,
+        s3Key: registered.document.storagePath,
         originalFilename: validatedData.originalFilename,
         mimeType: validatedData.mimeType,
         fileSizeBytes: validatedData.fileSizeBytes,
         sha256Checksum: validatedData.sha256Checksum,
         version: validatedData.version,
-        status: 'APPROVED' as const,
+        status: 'PENDING_REVIEW' as const,
         validFrom: new Date().toISOString().slice(0, 10),
         validUntil: validatedData.validUntil || new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
-        uploadedBy: `${perspective} (Caroline Ikiriinya)`,
+        uploadedBy: fullName || `${perspective} User`,
         uploadedAt: new Date().toISOString(),
       };
 
       serverEvidence.unshift(newEvidenceItem);
 
-      // Increment control evidence count
       if (targetControl) {
         targetControl.evidenceCount += 1;
       }
 
-      // Record audit log
       serverAuditLogs.unshift({
         id: `log-${Date.now()}`,
         timestamp: new Date().toISOString(),
-        actorName: `${perspective} User`,
+        actorName: fullName || `${perspective} User`,
         actorRole: role as any,
         action: 'EVIDENCE_UPLOADED',
         entityType: 'EvidenceLocker',
         entityId: newEvidenceItem.id,
-        ipAddress: '127.0.0.1',
-        details: `Uploaded S3 artifact ${newEvidenceItem.s3Key} with verified SHA-256 digest.`,
+        ipAddress: 'server-verified',
+        details: `Uploaded private evidence artifact ${newEvidenceItem.s3Key} (PENDING_REVIEW — awaiting independent verification).`,
       });
 
       return res.status(201).json({
         success: true,
-        message: 'Evidence successfully ingested into S3 vault.',
+        message:
+          'Evidence uploaded to private vault and queued for independent verification (Separation of Duties enforced).',
         evidence: newEvidenceItem,
+        approvalId: registered.approvalId,
         s3Coordinates: {
-          bucket: 'grimsky-compliance-evidence',
-          key: validatedData.s3Key,
+          bucket: registered.document.storageBucket,
+          key: registered.document.storagePath,
+          publicAccessible: false,
           checksumValidated: true,
         },
       });
@@ -253,19 +371,23 @@ async function startServer() {
   // ============================================================================
   // CONTINUOUS TELEMETRY & AUTOMATED WORKERS
   // ============================================================================
-  app.get('/api/v1/telemetry', (req: Request, res: Response) => {
-    const { orgId } = getAuthContext(req);
+  app.get('/api/v1/telemetry', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { orgId } = getVerifiedAuth(req);
     const checks = serverTelemetry.filter((t) => t.organizationId === orgId);
     return res.json({
       success: true,
+      organizationId: orgId,
       count: checks.length,
       checks,
     });
   });
 
-  app.post('/api/v1/telemetry/sync', async (req: Request, res: Response) => {
+  app.post('/api/v1/telemetry/sync', async (req: GrimskyAuthenticatedRequest, res: Response) => {
     try {
-      const { role, perspective } = getAuthContext(req);
+      const { authenticated, role, perspective } = getVerifiedAuth(req);
+      if (!authenticated) {
+        return res.status(401).json({ success: false, error: 'Authentication Required' });
+      }
       if (role === 'VIEWER' || role === 'AUDITOR') {
         return res.status(403).json({
           success: false,
@@ -321,216 +443,81 @@ async function startServer() {
   });
 
   // ============================================================================
-  // GEMINI AI COMPLIANCE RISK SUMMARY & NATURAL LANGUAGE REMEDIATION
+  // CENTRALIZED SAFE GEMINI AI RISK SUMMARY (AUTHENTICATED & TENANT-SCOPED)
   // ============================================================================
-  const ai = new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-
-  const riskSummaryCache = new Map<string, { expiresAt: number; payload: any }>();
-
-  app.post('/api/v1/compliance/risk-summary', async (req: Request, res: Response) => {
-    const {
-      failingControls = [],
-      organizationName = 'Acme Corp',
-      activeFrameworks = ['SOC2', 'ISO27001', 'GDPR'],
-      force = false,
-    } = req.body;
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(503).json({
-        success: false,
-        code: 'API_KEY_MISSING',
-        error: 'Gemini API key is not configured. Please check your API key in Settings > Secrets.',
-      });
-    }
-
-    const cacheKey = JSON.stringify({
-      organizationName,
-      activeFrameworks,
-      controlCodes: failingControls.map((c: any) => `${c.code}:${c.primaryFailureStatus}`),
-    });
-
-    if (!force) {
-      const cached = riskSummaryCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) {
-        return res.json({
-          success: true,
-          cached: true,
-          data: cached.payload,
+  app.post(
+    '/api/v1/compliance/risk-summary',
+    requireAuthenticated,
+    async (req: GrimskyAuthenticatedRequest, res: Response) => {
+      const auth = req.grimskyAuth!;
+      if (auth.legacyRole === 'AUDITOR') {
+        return res.status(403).json({
+          success: false,
+          code: 'AUDITOR_AI_RESTRICTED',
+          error: 'External auditor sessions cannot invoke AI risk synthesis endpoints.',
         });
       }
-    }
 
-    const prompt = `You are the Lead Compliance & Risk Intelligence Architect for Grimsky Readiness (founded by Caroline Ikiriinya).
-Analyze the following high-priority failing compliance controls and telemetry check exceptions for the client organization:
+      const orgId = auth.organizationId || serverOrganizations[0].id;
+      const orgRecord = serverOrganizations.find((o) => o.id === orgId);
+      const {
+        failingControls = [],
+        organizationName = orgRecord?.name || 'Authorized Organization',
+        activeFrameworks = orgRecord?.activeFrameworks || ['SOC2', 'ISO27001'],
+        force = false,
+      } = req.body || {};
 
-Organization Name: ${organizationName}
-Active Frameworks: ${activeFrameworks.join(', ')}
+      const tier = deriveAdministrativeTier({
+        isPlatformAdmin: auth.isPlatformAdmin,
+        isGrimskyAdvisor: auth.isGrimskyAdvisor,
+        userCategory: auth.userCategory,
+      });
 
-Failing Controls & Telemetry Check Findings:
-${JSON.stringify(failingControls, null, 2)}
+      const outcome = await safeAiGovernanceService.generateSafeRiskSummary({
+        useCase: 'RISK_SUMMARY_AND_REMEDIATION',
+        organizationId: orgId,
+        organizationName,
+        actorUserId: auth.userProfileId || auth.authUserId,
+        actorEmail: auth.email,
+        actorRole: auth.effectiveRole,
+        actorTier: tier,
+        activeFrameworks: Array.isArray(activeFrameworks) ? activeFrameworks : [],
+        failingControls: Array.isArray(failingControls) ? failingControls : [],
+        force: Boolean(force),
+      });
 
-Provide an authoritative, executive-ready analysis:
-1. "summary": A cohesive, authoritative, and concise executive "Risk Summary" paragraph (approx. 90-120 words) analyzing the systemic root cause, cross-framework exposure (citing relevant controls like SOC 2 CC6.1, ISO 27001, GDPR Art 28), and audit impact. Write in crisp corporate advisory prose (no filler, no markdown inside the string).
-2. "executiveHeadline": A sharp, concise risk headline (under 12 words).
-3. "urgencyLevel": "CRITICAL" | "HIGH" | "ELEVATED"
-4. "estimatedRemediationDays": integer number of days to remediate (e.g., 2 to 5).
-5. "overallRiskScore": integer between 60 and 95 reflecting audit exception likelihood.
-6. "remediationSuggestions": An array containing one object for each failing control provided:
-   - "controlCode": matching control code (e.g. cld1, ven1, ai1)
-   - "controlTitle": control title
-   - "priority": "CRITICAL" | "HIGH" | "MEDIUM"
-   - "actionTitle": actionable imperative action title
-   - "steps": clear step-by-step natural language engineering remediation instructions explaining exactly how an engineer should fix the issue in AWS, GitHub, or vendor policies.
-   - "auditSafeguard": relevant compliance standards satisfied (e.g. SOC 2 CC6.1 / ISO 27001 A.9.4)
-`;
-
-    const requestConfig = {
-      systemInstruction:
-        'You are Grimsky Readiness Lead Compliance Architect (founded by Caroline Ikiriinya). You produce authoritative, technically rigorous audit risk assessments and actionable natural language engineering remediations for Fortune 500 and high-growth compliance audits.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          summary: {
-            type: Type.STRING,
-            description: 'Cohesive executive risk summary paragraph analyzing root causes and audit exposure.',
-          },
-          executiveHeadline: {
-            type: Type.STRING,
-            description: 'Sharp risk headline under 12 words.',
-          },
-          urgencyLevel: {
-            type: Type.STRING,
-            description: 'Urgency: CRITICAL, HIGH, or ELEVATED.',
-          },
-          estimatedRemediationDays: {
-            type: Type.INTEGER,
-            description: 'Estimated remediation time in days.',
-          },
-          overallRiskScore: {
-            type: Type.INTEGER,
-            description: 'Audit risk index score from 1 to 100.',
-          },
-          remediationSuggestions: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                controlCode: { type: Type.STRING },
-                controlTitle: { type: Type.STRING },
-                priority: { type: Type.STRING },
-                actionTitle: { type: Type.STRING },
-                steps: { type: Type.STRING },
-                auditSafeguard: { type: Type.STRING },
-              },
-              required: ['controlCode', 'controlTitle', 'priority', 'actionTitle', 'steps', 'auditSafeguard'],
-            },
-          },
-        },
-        required: [
-          'summary',
-          'executiveHeadline',
-          'urgencyLevel',
-          'estimatedRemediationDays',
-          'overallRiskScore',
-          'remediationSuggestions',
-        ],
-      },
-    };
-
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
-    let lastError: any = null;
-
-    for (const modelName of candidateModels) {
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: requestConfig,
+      if (!outcome.ok) {
+        return res.status(outcome.status).json({
+          success: false,
+          code: outcome.code,
+          error: outcome.error,
         });
-
-        const responseText = response.text;
-        if (!responseText) {
-          throw new Error('Empty response returned from Gemini API.');
-        }
-
-        const parsedData = JSON.parse(responseText);
-        const payload = {
-          ...parsedData,
-          generatedAt: new Date().toISOString(),
-          modelUsed: modelName,
-          isFallback: false,
-        };
-
-        riskSummaryCache.set(cacheKey, {
-          expiresAt: Date.now() + 15 * 60 * 1000,
-          payload,
-        });
-
-        return res.json({
-          success: true,
-          data: payload,
-        });
-      } catch (apiErr: any) {
-        lastError = apiErr;
-        const msg = String(apiErr?.message || '');
-        const status = apiErr?.status;
-        const isQuotaOrRateLimit = status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
-        if (!isQuotaOrRateLimit) {
-          break;
-        }
       }
-    }
 
-    const errMsg = String(lastError?.message || 'Unable to generate risk summary.');
-    const isQuota = lastError?.status === 429 || errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
-    const isAuth =
-      lastError?.status === 403 ||
-      lastError?.status === 400 ||
-      errMsg.includes('PERMISSION_DENIED') ||
-      errMsg.includes('API_KEY_INVALID');
-
-    if (isQuota) {
-      return res.status(429).json({
-        success: false,
-        code: 'RESOURCE_EXHAUSTED',
-        error:
-          'Gemini API quota limit reached on the current tier. Wait briefly before retrying, or select a billing-enabled API key in Settings > Secrets to increase quota.',
+      return res.json({
+        success: true,
+        cached: outcome.cached,
+        data: outcome.data,
       });
     }
-
-    if (isAuth) {
-      return res.status(403).json({
-        success: false,
-        code: 'API_KEY_INVALID',
-        error: 'Gemini API authentication failed. Please check your API key in Settings > Secrets.',
-      });
-    }
-
-    return res.status(502).json({
-      success: false,
-      code: 'UPSTREAM_ERROR',
-      error: 'Unable to reach Gemini risk synthesis service right now. Please try again shortly.',
-    });
-  });
+  );
 
   // ============================================================================
   // AUDITOR TOKEN GATEWAY & SHARE TOKENS (/api/v1/auditor-share/:token)
   // ============================================================================
-  app.get('/api/v1/auditor-tokens', (req: Request, res: Response) => {
-    const { orgId, role } = getAuthContext(req);
-    // Advisors and Clients can list all tokens
+  app.get('/api/v1/auditor-tokens', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { orgId, role } = getVerifiedAuth(req);
+    if (role === 'AUDITOR') {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden',
+        message: 'External auditors cannot enumerate organization auditor tokens.',
+      });
+    }
     const tokens = serverTokens.filter((t) => t.organizationId === orgId);
     return res.json({
       success: true,
+      organizationId: orgId,
       count: tokens.length,
       tokens,
     });
@@ -647,8 +634,11 @@ Provide an authoritative, executive-ready analysis:
     }
   });
 
-  app.post('/api/v1/auditor-share', (req: Request, res: Response) => {
-    const { role, perspective, orgId } = getAuthContext(req);
+  app.post('/api/v1/auditor-share', (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { authenticated, role, perspective, orgId } = getVerifiedAuth(req);
+    if (!authenticated) {
+      return res.status(401).json({ success: false, error: 'Authentication Required' });
+    }
     // Only Advisor or Client (with Owner role) can generate auditor tokens
     if (role !== 'OWNER') {
       return res.status(403).json({
@@ -669,10 +659,8 @@ Provide an authoritative, executive-ready analysis:
     }
 
     const data = validation.data;
-    const rawSecret = `grsk_aud_live_${Math.random().toString(36).substring(2, 12)}`;
-    const randomHash = Array.from({ length: 64 }, () =>
-      Math.floor(Math.random() * 16).toString(16)
-    ).join('');
+    const rawSecret = `grsk_aud_${crypto.randomBytes(18).toString('base64url')}`;
+    const randomHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
 
     const newToken = {
       id: `tok-${Date.now()}`,
@@ -683,7 +671,7 @@ Provide an authoritative, executive-ready analysis:
       auditorFirm: data.auditorFirm,
       auditorEmail: data.auditorEmail,
       description: data.description || '',
-      createdBy: `${perspective} (Caroline Ikiriinya)`,
+      createdBy: req.grimskyAuth?.fullName || `${perspective} User`,
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + data.expiresInDays * 86400000).toISOString(),
       accessCount: 0,
@@ -702,8 +690,11 @@ Provide an authoritative, executive-ready analysis:
     });
   });
 
-  app.post('/api/v1/auditor-share/:id/revoke', (req: Request, res: Response) => {
-    const { role, perspective } = getAuthContext(req);
+  app.post('/api/v1/auditor-share/:id/revoke', (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { authenticated, role } = getVerifiedAuth(req);
+    if (!authenticated) {
+      return res.status(401).json({ success: false, error: 'Authentication Required' });
+    }
     if (role !== 'OWNER') {
       return res.status(403).json({
         success: false,
@@ -723,16 +714,19 @@ Provide an authoritative, executive-ready analysis:
   });
 
   // ============================================================================
-  // BILLING & PLAN MANAGEMENT
+  // BILLING & COMMERCIAL ADMINISTRATION (GRIMSKY GLOBAL ADMIN BOUNDARY)
   // ============================================================================
-  app.post('/api/v1/billing/plan', (req: Request, res: Response) => {
-    const { role, perspective } = getAuthContext(req);
-    if (role !== 'OWNER') {
+  app.post('/api/v1/billing/plan', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { role, isPlatformAdmin, authMode, email } = getVerifiedAuth(req);
+    const auth = req.grimskyAuth!;
+    // Commercial subscription mutations require Grimsky Global Administration in live mode
+    if ((authMode === 'LIVE_SUPABASE' && !isPlatformAdmin) || role !== 'OWNER') {
       return res.status(403).json({
         success: false,
-        error: 'Forbidden (Row-Level Security Enforcement)',
-        message: `Only Advisor / Client owners can alter subscription billing plans.`,
-        policyTriggered: 'org_update_owner_only',
+        error: 'Forbidden (Grimsky Global Commercial Administration Required)',
+        message:
+          'Commercial plans, seat limits, and module entitlements are managed strictly by Grimsky Global Administration.',
+        policyTriggered: 'admin_update_organization_commercial',
       });
     }
 
@@ -751,9 +745,27 @@ Provide an authoritative, executive-ready analysis:
       org.plan = plan as any;
     }
 
+    workflowEngine.processEvent(
+      {
+        eventId: `evt-sub-${Date.now()}`,
+        idempotencyKey: `sub-change:${organizationId}:${plan}:${billingCycle}:${Date.now()}`,
+        eventType: 'SUBSCRIPTION_CHANGED',
+        actorUserId: auth.userProfileId || auth.authUserId,
+        actorEmail: email,
+        actorRole: isPlatformAdmin ? 'PLATFORM_ADMIN' : auth.effectiveRole,
+        organizationId,
+        sourceModule: 'COMMERCIAL',
+        sourceEntityType: 'CommercialSubscription',
+        sourceEntityId: organizationId,
+        payload: { plan, billingCycle },
+        occurredAt: new Date().toISOString(),
+      },
+      isPlatformAdmin ? 'GRIMSKY_GLOBAL_ADMIN' : 'CLIENT_ORG_ADMIN'
+    );
+
     return res.json({
       success: true,
-      message: `Subscription plan upgraded to ${plan} (${billingCycle}).`,
+      message: `Subscription plan updated to ${plan} (${billingCycle}). Historical readiness scores remain unaffected.`,
       organizationId,
       currentPlan: plan,
       billingCycle,
@@ -761,14 +773,26 @@ Provide an authoritative, executive-ready analysis:
   });
 
   // ============================================================================
-  // RISKS REGISTRY & AUDIT LOGS
+  // RISKS REGISTRY & AUDIT LOGS (AUTHENTICATED & TENANT-SCOPED)
   // ============================================================================
-  app.get('/api/v1/risks', (req: Request, res: Response) => {
-    return res.json({ success: true, count: serverRisks.length, risks: serverRisks });
+  app.get('/api/v1/risks', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { orgId } = getVerifiedAuth(req);
+    const scopedRisks = serverRisks.filter(
+      (r: any) => !r.organizationId || r.organizationId === orgId
+    );
+    return res.json({ success: true, organizationId: orgId, count: scopedRisks.length, risks: scopedRisks });
   });
 
-  app.get('/api/v1/audit-logs', (req: Request, res: Response) => {
-    return res.json({ success: true, count: serverAuditLogs.length, auditLogs: serverAuditLogs });
+  app.get('/api/v1/audit-logs', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { orgId, role } = getVerifiedAuth(req);
+    if (role === 'AUDITOR') {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden',
+        message: 'External auditors cannot inspect internal tenant audit log streams.',
+      });
+    }
+    return res.json({ success: true, organizationId: orgId, count: serverAuditLogs.length, auditLogs: serverAuditLogs });
   });
 
   // ============================================================================
@@ -820,13 +844,16 @@ Provide an authoritative, executive-ready analysis:
     });
   });
 
-  app.get('/api/v1/admin/supabase/status', async (req: Request, res: Response) => {
-    const { role, perspective } = getAuthContext(req);
-    if (role !== 'OWNER') {
+  app.get('/api/v1/admin/supabase/status', async (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { authenticated, role, perspective, isPlatformAdmin } = getVerifiedAuth(req);
+    if (!authenticated) {
+      return res.status(401).json({ success: false, error: 'Authentication Required' });
+    }
+    if (!isPlatformAdmin && role !== 'OWNER') {
       return res.status(403).json({
         success: false,
         error: 'Forbidden (Platform Administration Access Required)',
-        message: `Role '${perspective}' (${role}) cannot inspect backend database connection diagnostics. Switch to Advisor or Client Admin.`,
+        message: `Role '${perspective}' (${role}) cannot inspect backend database connection diagnostics.`,
         policyTriggered: 'admin_supabase_diagnostics_owner_only',
       });
     }
@@ -846,9 +873,12 @@ Provide an authoritative, executive-ready analysis:
     }
   });
 
-  app.post('/api/v1/admin/supabase/diagnostics', async (req: Request, res: Response) => {
-    const { role, perspective } = getAuthContext(req);
-    if (role !== 'OWNER') {
+  app.post('/api/v1/admin/supabase/diagnostics', async (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const { authenticated, role, perspective, isPlatformAdmin } = getVerifiedAuth(req);
+    if (!authenticated) {
+      return res.status(401).json({ success: false, error: 'Authentication Required' });
+    }
+    if (!isPlatformAdmin && role !== 'OWNER') {
       return res.status(403).json({
         success: false,
         error: 'Forbidden (Platform Administration Access Required)',

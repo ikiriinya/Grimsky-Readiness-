@@ -23,6 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { PrimaryNavSection } from '../types/gre';
+import { useAuthSession } from '../context/AuthSessionContext';
+import { evaluateRouteAuthorization } from '../config/rbacPolicy';
 
 export interface ModuleNavItem {
   id: string;
@@ -30,7 +32,7 @@ export interface ModuleNavItem {
 }
 
 export const MODULE_SECONDARY_NAV: Record<
-  'ASSESS' | 'RISK' | 'GOVERN' | 'ASSURANCE' | 'TRUST' | 'ADVISOR_CONSOLE' | 'SETTINGS',
+  'ASSESS' | 'RISK' | 'GOVERN' | 'ASSURANCE' | 'TRUST' | 'ADVISOR_CONSOLE' | 'AUDITOR_PORTAL' | 'SETTINGS',
   ModuleNavItem[]
 > = {
   ASSESS: [
@@ -99,8 +101,27 @@ export const MODULE_SECONDARY_NAV: Record<
     { id: 'methodology', label: 'Methodology Library' },
     { id: 'acceptance-tests', label: 'Engine Validation Tests' },
   ],
+  AUDITOR_PORTAL: [
+    { id: 'engagement-overview', label: 'Engagement Overview' },
+    { id: 'assigned-organizations', label: 'Assigned Organizations' },
+    { id: 'audit-scope', label: 'Audit Scope' },
+    { id: 'applicable-frameworks', label: 'Applicable Frameworks' },
+    { id: 'control-assessments', label: 'Control Assessments' },
+    { id: 'evidence-repository', label: 'Evidence Repository' },
+    { id: 'evidence-requests', label: 'Evidence Requests' },
+    { id: 'control-testing', label: 'Control Testing' },
+    { id: 'audit-findings', label: 'Audit Findings' },
+    { id: 'management-responses', label: 'Management Responses' },
+    { id: 'remediation-verification', label: 'Remediation Verification' },
+    { id: 'audit-workpapers', label: 'Audit Workpapers' },
+    { id: 'independent-reports', label: 'Independent Reports' },
+    { id: 'engagement-history', label: 'Engagement History' },
+    { id: 'account-security', label: 'Account and Security' },
+  ],
   SETTINGS: [
+    { id: 'iam', label: 'Identity & Access' },
     { id: 'backend-infrastructure', label: 'Backend Infrastructure' },
+    { id: 'architecture-governance', label: 'Architecture & Governance' },
     { id: 'how-calculated', label: 'How Readiness Is Calculated' },
     { id: 'billing', label: 'Plans & Entitlements' },
     { id: 'schema-studio', label: 'Prisma & RLS Schema' },
@@ -127,6 +148,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   mobileOpen,
   onCloseMobile,
 }) => {
+  const { authOrgContext } = useAuthSession();
+
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
     ASSESS: true,
     RISK: false,
@@ -134,8 +157,21 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     ASSURANCE: false,
     TRUST: false,
     ADVISOR_CONSOLE: false,
+    AUDITOR_PORTAL: false,
     SETTINGS: false,
   });
+
+  const canAccessSection = (section: PrimaryNavSection, subView: string = 'overview'): boolean => {
+    if (!authOrgContext) return true;
+    return evaluateRouteAuthorization({
+      section,
+      subView,
+      isPlatformAdmin: authOrgContext.isPlatformAdmin,
+      userCategory: authOrgContext.userCategory,
+      permissions: authOrgContext.authorizedPermissions,
+      moduleEntitlements: authOrgContext.moduleEntitlements,
+    }).allowed;
+  };
 
   const toggleExpand = (key: PrimaryNavSection) => {
     setExpandedModules((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -144,8 +180,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const handlePrimaryClick = (section: PrimaryNavSection, hasChildren: boolean) => {
     if (hasChildren) {
       setExpandedModules((prev) => ({ ...prev, [section]: true }));
-      const firstSub = MODULE_SECONDARY_NAV[section as keyof typeof MODULE_SECONDARY_NAV]?.[0]?.id || 'overview';
-      onNavigate(section, section === activeSection ? activeSubView : firstSub);
+      const allSubs = MODULE_SECONDARY_NAV[section as keyof typeof MODULE_SECONDARY_NAV] || [];
+      const firstAllowedSub =
+        allSubs.find((s) => canAccessSection(section, s.id))?.id || allSubs[0]?.id || 'overview';
+      onNavigate(section, section === activeSection ? activeSubView : firstAllowedSub);
     } else {
       onNavigate(section, 'overview');
       onCloseMobile();
@@ -232,6 +270,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       hasChildren: true,
     },
     {
+      id: 'AUDITOR_PORTAL',
+      label: 'Grimsky Auditor Portal',
+      group: 'OPERATIONS',
+      icon: ShieldCheck,
+      accentClass: 'text-teal-300',
+      hasChildren: true,
+    },
+    {
       id: 'SETTINGS',
       label: 'Settings',
       group: 'OPERATIONS',
@@ -241,7 +287,16 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   ];
 
   const renderGroup = (title: string | null, groupKey: 'CORE' | 'MODULES' | 'OPERATIONS') => {
-    const items = primaryItems.filter((item) => item.group === groupKey);
+    const items = primaryItems.filter((item) => {
+      if (item.group !== groupKey) return false;
+      if (!authOrgContext) return true;
+      if (item.hasChildren) {
+        const subItems = MODULE_SECONDARY_NAV[item.id as keyof typeof MODULE_SECONDARY_NAV] || [];
+        return subItems.some((sub) => canAccessSection(item.id, sub.id));
+      }
+      return canAccessSection(item.id, 'overview');
+    });
+    if (items.length === 0) return null;
     return (
       <div className="space-y-0.5">
         {title && (
@@ -254,7 +309,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           const isActive = activeSection === item.id;
           const isExpanded = expandedModules[item.id] || isActive;
           const subItems = item.hasChildren
-            ? MODULE_SECONDARY_NAV[item.id as keyof typeof MODULE_SECONDARY_NAV] || []
+            ? (MODULE_SECONDARY_NAV[item.id as keyof typeof MODULE_SECONDARY_NAV] || []).filter((sub) =>
+                canAccessSection(item.id, sub.id)
+              )
             : [];
 
           return (

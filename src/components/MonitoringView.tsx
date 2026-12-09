@@ -24,6 +24,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
   const [runningCheckId, setRunningCheckId] = useState<string | null>(null);
   const [selectedPayloadCheck, setSelectedPayloadCheck] = useState<TelemetryCheck | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const loadTelemetryFromApi = async () => {
     setLoading(true);
@@ -55,6 +56,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
     }
 
     setRunningCheckId(provider);
+    setSyncError(null);
     try {
       const connectorMap: Record<string, string> = {
         'GOOGLE_WORKSPACE': 'GOOGLE_WORKSPACE',
@@ -87,7 +89,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
         await loadTelemetryFromApi();
       }
     } catch (err: any) {
-      alert(`Sync error: ${err.message}`);
+      setSyncError(`Telemetry sync error: ${err.message}`);
     } finally {
       setRunningCheckId(null);
     }
@@ -137,6 +139,18 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
         <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           {syncStatus}
+        </div>
+      )}
+
+      {syncError && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{syncError}</span>
+          </div>
+          <button onClick={() => setSyncError(null)} className="underline">
+            Dismiss
+          </button>
         </div>
       )}
 

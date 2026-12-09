@@ -35,7 +35,7 @@ export type ControlStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'EXC
 
 export type HealthStatus = 'PASSING' | 'FAILING' | 'WARNING' | 'NOT_MONITORED';
 
-export type EvidenceStatus = 'APPROVED' | 'UNDER_REVIEW' | 'EXPIRED' | 'REJECTED';
+export type EvidenceStatus = 'APPROVED' | 'VERIFIED' | 'UNDER_REVIEW' | 'PENDING_REVIEW' | 'EXPIRED' | 'REJECTED';
 
 export type PolicyStatus = 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED' | 'ARCHIVED';
 

@@ -1,40 +1,51 @@
 // ==============================================================================
 // GRIMSKY READINESS — Automated Evidence-Locker Management Middleware
 // Founder & Lead Architect: Caroline Ikiriinya
+//
+// Enforces:
+// 1. Verified authentication & RBAC via req.grimskyAuth (never trusts raw role headers)
+// 2. Multi-tenant isolation boundary against authorized organization IDs
+// 3. Hierarchical storage path convention: {org_id}/controls/{control_id}/{filename}
+// 4. Maximum file size (50 MB), MIME allowlist, and SHA-256 checksum validation
 // ==============================================================================
 
-import { Request, Response, NextFunction } from 'express';
-import { EvidenceUploadSchema, S3HierarchicalKeyRegex } from '../schemas/validation';
+import { Response, NextFunction } from 'express';
+import { EvidenceUploadSchema } from '../schemas/validation';
+import { GrimskyAuthenticatedRequest } from './authMiddleware';
 
-export interface AuthenticatedEvidenceRequest extends Request {
+export interface AuthenticatedEvidenceRequest extends GrimskyAuthenticatedRequest {
   tenantOrgId?: string;
   userRole?: string;
   validatedEvidence?: any;
 }
 
-/**
- * Middleware ensuring evidence uploads strictly adhere to:
- * 1. Multi-tenant isolation boundary
- * 2. Role authorization (OWNER and EDITOR only; VIEWER/AUDITOR denied)
- * 3. Hierarchical S3 path convention: {org_id}/controls/{control_id}/{filename}
- * 4. Maximum file size (50 MB) and MIME whitelist
- * 5. Cryptographic SHA-256 checksum verification
- */
 export const evidenceLockerMiddleware = (
   req: AuthenticatedEvidenceRequest,
   res: Response,
   next: NextFunction
 ) => {
   try {
-    const orgIdHeader = req.headers['x-organization-id'] as string;
-    const userRoleHeader = (req.headers['x-user-role'] as string) || 'VIEWER';
+    const auth = req.grimskyAuth;
+    if (!auth || !auth.authenticated) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication Required',
+        message: 'A valid authenticated session is required to upload evidence artifacts.',
+      });
+    }
 
-    // 1. RBAC Guard: Only Owner and Editor can upload evidence
-    if (userRoleHeader !== 'OWNER' && userRoleHeader !== 'EDITOR') {
+    // 1. Verified RBAC Guard: requires evidence.write or platform.admin (VIEWER/AUDITOR denied)
+    const canUpload =
+      auth.isPlatformAdmin ||
+      auth.permissions.includes('evidence.write') ||
+      auth.legacyRole === 'OWNER' ||
+      auth.legacyRole === 'EDITOR';
+
+    if (!canUpload || auth.effectiveRole === 'AUDITOR' || auth.effectiveRole === 'VIEWER') {
       return res.status(403).json({
         success: false,
         error: 'Forbidden (Row-Level Security Enforcement)',
-        message: `Users with role '${userRoleHeader}' are not authorized to upload or mutate evidence locker artifacts.`,
+        message: `Role '${auth.effectiveRole}' is not authorized to upload or mutate evidence locker artifacts.`,
         policyTriggered: 'evidence_insert_owner_editor',
       });
     }
@@ -51,30 +62,35 @@ export const evidenceLockerMiddleware = (
 
     const evidenceData = parseResult.data;
 
-    // 3. Multi-Tenant Key Isolation: Ensure path root matches caller's tenant org ID
-    if (orgIdHeader && evidenceData.organizationId !== orgIdHeader) {
+    // 3. Multi-Tenant Isolation: ensure target organization is authorized for caller
+    const isAuthorizedOrg =
+      auth.isPlatformAdmin ||
+      auth.authorizedOrganizationIds.includes(evidenceData.organizationId) ||
+      auth.organizationId === evidenceData.organizationId;
+
+    if (!isAuthorizedOrg) {
       return res.status(403).json({
         success: false,
         error: 'Tenant Isolation Violation',
-        message: 'The organization ID in the payload does not match the authenticated session tenant.',
+        message:
+          'The organization ID in the payload is outside your authenticated organization memberships.',
       });
     }
 
-    // 4. Verify S3 Key follows canonical pattern: {org_id}/controls/{control_id}/{filename}
+    // 4. Verify S3/Storage Key follows canonical pattern: {org_id}/controls/{control_id}/{filename}
     const expectedPrefix = `${evidenceData.organizationId}/controls/${evidenceData.controlId}/`;
     if (!evidenceData.s3Key.startsWith(expectedPrefix)) {
       return res.status(400).json({
         success: false,
         error: 'Invalid S3 Key Hierarchy',
-        message: `S3 Key must strictly start with '${expectedPrefix}' to adhere to Grimsky multi-tenant vault structure.`,
+        message: `Storage key must start with '${expectedPrefix}' to preserve Grimsky multi-tenant vault isolation.`,
         expectedPattern: '{org_id}/controls/{control_id}/{filename}',
         receivedKey: evidenceData.s3Key,
       });
     }
 
-    // Attach validated metadata to request
     req.tenantOrgId = evidenceData.organizationId;
-    req.userRole = userRoleHeader;
+    req.userRole = auth.legacyRole;
     req.validatedEvidence = evidenceData;
 
     next();
