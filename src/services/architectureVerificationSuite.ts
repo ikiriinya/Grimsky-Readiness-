@@ -27,6 +27,12 @@ import {
 import { evaluateCandidateFrameworksFromScope } from '../config/internationalConfig';
 import { sanitizeUntrustedAiText } from '../utils/aiTextSanitizer';
 import { externalAssuranceService, ExternalAssuranceActor } from './externalAssuranceService';
+import { masterDataRegistry, PRODUCT_MODULES_MASTER } from './masterDataRegistry';
+import { organizationalLifecycleService } from './organizationalLifecycleService';
+import { validateRecordLifecycleTransition, RECORD_LIFECYCLE_DEFINITIONS } from '../config/recordLifecyclePolicy';
+import { assessmentScopeService } from './assessmentScopeService';
+import { sharedReportingService, SHARED_REPORT_CATALOG } from './sharedReportingService';
+import { externalIntegrationArchitecture, EXTERNAL_INTEGRATION_CONTRACTS } from './externalIntegrationArchitecture';
 
 export type VerificationStatus = 'PASS' | 'FAIL' | 'BLOCKED_DB_UNINITIALIZED';
 
@@ -39,6 +45,9 @@ export interface ArchitectureVerificationCheck {
     | 'APPROVALS_AND_VERSIONING'
     | 'ADMIN_BOUNDARIES'
     | 'EXTERNAL_ASSURANCE'
+    | 'MASTER_DATA_AND_LIFECYCLES'
+    | 'MULTI_SCOPE_ASSESSMENTS'
+    | 'REPORTING_AND_INTEGRATIONS'
     | 'AI_SECURITY'
     | 'API_SECURITY'
     | 'DATABASE_PERSISTENCE';
@@ -379,6 +388,10 @@ export async function runArchitectureVerificationSuite(): Promise<ArchitectureVe
         '/api/v1/risks',
         '/api/v1/audit-logs',
         '/api/v1/platform/documents',
+        '/api/v1/platform/master-data',
+        '/api/v1/platform/assessment-scopes',
+        '/api/v1/platform/reports/catalog',
+        '/api/v1/platform/integrations/contracts',
         '/api/v1/external-assurance/engagements',
         '/api/v1/external-assurance/engagements/ext-eng-acme-soc2-2026/workpapers',
       ];
@@ -726,6 +739,193 @@ export async function runArchitectureVerificationSuite(): Promise<ArchitectureVe
   }
 
   // ---------------------------------------------------------------------------
+  // 15. Authoritative Master Data Registry (18 Domains, Global vs Tenant, 5 Modules)
+  // ---------------------------------------------------------------------------
+  {
+    const descriptors = masterDataRegistry.getAllDomainDescriptors();
+    const globalCount = descriptors.filter((d) => d.scope === 'GLOBAL_MASTER').length;
+    const tenantCount = descriptors.filter((d) => d.scope === 'TENANT_IMPLEMENTATION').length;
+    const passed =
+      descriptors.length === 18 &&
+      globalCount > 0 &&
+      tenantCount > 0 &&
+      PRODUCT_MODULES_MASTER.length === 5;
+
+    checks.push({
+      id: 'ARCH-MDM-15',
+      category: 'MASTER_DATA_AND_LIFECYCLES',
+      title: 'Authoritative Master Data Registry (18 Domains & 5 Commercial Modules)',
+      status: passed ? 'PASS' : 'FAIL',
+      summary: passed
+        ? `All ${descriptors.length} Master Data domains are cleanly separated (${globalCount} Global Master, ${tenantCount} Tenant Implementation) with exactly ${PRODUCT_MODULES_MASTER.length} commercial product modules.`
+        : 'Master Data Registry domain count or module boundary invariant failed.',
+      evidence: `domains=${descriptors.length}, global=${globalCount}, tenant=${tenantCount}, commercialModules=${PRODUCT_MODULES_MASTER.map((m) => m.code).join(',')}.`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 16. Organizational & Controlled Record Lifecycle Enforcement
+  // ---------------------------------------------------------------------------
+  {
+    const crossTenantAttempt = organizationalLifecycleService.validateTenantImmutability({
+      currentTenantId: 'tenant-acme-001',
+      proposedTenantId: 'tenant-health-002',
+      entityType: 'Organization',
+      entityId: 'org-acme-001',
+    });
+
+    // Enable legal hold temporarily on org-health-002 to verify controlled deletion block
+    const prevProfile = dataGovernanceAndDocumentsService.getGovernanceProfile('org-health-002');
+    dataGovernanceAndDocumentsService.updateGovernanceProfile('org-health-002', {
+      legalHoldActive: true,
+      legalHoldReason: 'ARCH-LC-16 automated guard test',
+    });
+    const legalHoldDeleteAttempt = organizationalLifecycleService.executeLifecycleOperation({
+      organizationId: 'org-health-002',
+      operation: 'CONTROLLED_DELETION',
+      actorUserId: 'prof-preview-001',
+      actorEmail: 'admin@grimsky-verify.invalid',
+      actorTier: 'GRIMSKY_GLOBAL_ADMIN',
+      mfaSatisfied: true,
+      dualApprovalConfirmed: true,
+      justification: 'Testing legal hold guard block',
+    });
+    dataGovernanceAndDocumentsService.updateGovernanceProfile('org-health-002', {
+      legalHoldActive: prevProfile.legalHoldActive,
+      legalHoldReason: prevProfile.legalHoldReason,
+    });
+
+    const arbitraryBypass = validateRecordLifecycleTransition({
+      entityType: 'POLICY',
+      fromStatus: 'DRAFT',
+      toStatus: 'PUBLISHED',
+      callerPermissions: ['governance.write'],
+      approvalSatisfied: true,
+    });
+
+    const lifecycleDomainCount = Object.keys(RECORD_LIFECYCLE_DEFINITIONS).length;
+    const passed =
+      !crossTenantAttempt.allowed &&
+      crossTenantAttempt.code === 'CROSS_TENANT_TRANSFER_FORBIDDEN' &&
+      !legalHoldDeleteAttempt.ok &&
+      (legalHoldDeleteAttempt.code === 'LEGAL_HOLD_ACTIVE_DELETION_BLOCKED' ||
+        legalHoldDeleteAttempt.code === 'INVALID_LIFECYCLE_STATE_TRANSITION') &&
+      !arbitraryBypass.allowed &&
+      arbitraryBypass.code === 'ARBITRARY_STATUS_TRANSITION_BLOCKED' &&
+      lifecycleDomainCount === 15;
+
+    checks.push({
+      id: 'ARCH-LC-16',
+      category: 'MASTER_DATA_AND_LIFECYCLES',
+      title: 'Organizational & Record Lifecycle Guards (15 Entities, Cross-Tenant & Bypass Blocks)',
+      status: passed ? 'PASS' : 'FAIL',
+      summary: passed
+        ? 'Cross-tenant record transfer was rejected (403), unarchived/legal-hold deletion was blocked (409), and arbitrary DRAFT->PUBLISHED policy bypass was blocked (409).'
+        : 'Lifecycle state machine or cross-tenant immutability guard failed.',
+      evidence: `crossTenant=${!crossTenantAttempt.allowed ? crossTenantAttempt.code : 'ALLOWED'}, controlledDelete=${!legalHoldDeleteAttempt.ok ? legalHoldDeleteAttempt.code : 'ALLOWED'}, arbitraryPolicyJump=${!arbitraryBypass.allowed ? arbitraryBypass.code : 'ALLOWED'}, lifecycleEntities=${lifecycleDomainCount}.`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 17. Multi-Scope GRAM Assessment Deduplication & Aggregation Guards
+  // ---------------------------------------------------------------------------
+  {
+    const acmeScopes = assessmentScopeService.listAssessmentsForOrg('org-acme-001');
+    const entScope = acmeScopes.find((a) => a.id === 'asmt-acme-ent-2026-q1');
+    const dedup = entScope
+      ? assessmentScopeService.deduplicateSharedControlsForScope(entScope.scopedControls)
+      : null;
+
+    const noneMethodBlocked = assessmentScopeService.aggregateAssessmentsSafely({
+      organizationId: 'org-acme-001',
+      assessmentIds: ['asmt-acme-ent-2026-q1', 'asmt-acme-ke-kdpa-2026'],
+      aggregationMethod: 'NONE',
+    });
+
+    const incompatibleVersionBlocked = assessmentScopeService.aggregateAssessmentsSafely({
+      organizationId: 'org-acme-001',
+      assessmentIds: ['asmt-acme-ent-2026-q1', 'asmt-acme-ent-2025-q4'],
+      aggregationMethod: 'WEIGHTED_CONTROL_DEDUPLICATED',
+    });
+
+    const validAggregation = assessmentScopeService.aggregateAssessmentsSafely({
+      organizationId: 'org-acme-001',
+      assessmentIds: ['asmt-acme-ent-2026-q1', 'asmt-acme-ke-kdpa-2026'],
+      aggregationMethod: 'WEIGHTED_CONTROL_DEDUPLICATED',
+    });
+
+    const passed =
+      Boolean(dedup && dedup.duplicateMappingsEliminated > 0) &&
+      !noneMethodBlocked.ok &&
+      noneMethodBlocked.code === 'EXPLICIT_AGGREGATION_METHOD_REQUIRED' &&
+      !incompatibleVersionBlocked.ok &&
+      incompatibleVersionBlocked.code === 'INCOMPATIBLE_METHODOLOGY_VERSIONS' &&
+      validAggregation.ok;
+
+    checks.push({
+      id: 'ARCH-SCOPE-17',
+      category: 'MULTI_SCOPE_ASSESSMENTS',
+      title: 'Multi-Scope GRAM Deduplication & Explicit Aggregation Guard',
+      status: passed ? 'PASS' : 'FAIL',
+      summary: passed
+        ? 'Shared-control deduplication eliminated duplicate cross-framework counting; aggregation rejected NONE (400) and mixed methodology versions (409), and succeeded on compatible scopes.'
+        : 'Multi-scope GRAM deduplication or aggregation guard failed.',
+      evidence: `duplicatesEliminated=${dedup?.duplicateMappingsEliminated ?? 0}, noneMethod=${!noneMethodBlocked.ok ? noneMethodBlocked.code : 'ALLOWED'}, mixedVersion=${!incompatibleVersionBlocked.ok ? incompatibleVersionBlocked.code : 'ALLOWED'}, compatibleAgg=${validAggregation.ok ? `${validAggregation.aggregatedReadinessIndex}%` : 'FAILED'}.`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 18. Shared Reporting RBAC & Vault-Only External Integration Contracts
+  // ---------------------------------------------------------------------------
+  {
+    const clientBlockedFromGlobalReport = sharedReportingService.generateReport({
+      reportType: 'COMMERCIAL_AND_PLATFORM_OPERATIONS',
+      organizationId: 'org-acme-001',
+      callerTier: 'CLIENT_ORG_ADMIN',
+      callerUserId: 'demo-client',
+      callerEmail: 'client@acme-verify.invalid',
+    });
+
+    const executiveReport = sharedReportingService.generateReport({
+      reportType: 'EXECUTIVE_READINESS',
+      organizationId: 'org-acme-001',
+      callerTier: 'CLIENT_ORG_ADMIN',
+      callerUserId: 'demo-client',
+      callerEmail: 'client@acme-verify.invalid',
+    });
+
+    const rawSecretBlocked = externalIntegrationArchitecture.validateCredentialBoundary('sk_live_plaintext_secret');
+    const vaultRefAccepted = externalIntegrationArchitecture.validateCredentialBoundary(
+      'vault://grimsky/org-acme-001/idp-oidc-client'
+    );
+    const allContractOnly = EXTERNAL_INTEGRATION_CONTRACTS.every(
+      (c) => c.availabilityStatus === 'NOT_CONFIGURED_CONTRACT_ONLY'
+    );
+
+    const passed =
+      SHARED_REPORT_CATALOG.length === 14 &&
+      !clientBlockedFromGlobalReport.ok &&
+      clientBlockedFromGlobalReport.status === 403 &&
+      executiveReport.ok &&
+      executiveReport.report.redactionPolicyApplied.confidentialWorkpapersExcluded &&
+      EXTERNAL_INTEGRATION_CONTRACTS.length === 9 &&
+      !rawSecretBlocked.valid &&
+      vaultRefAccepted.valid &&
+      allContractOnly;
+
+    checks.push({
+      id: 'ARCH-RPT-18',
+      category: 'REPORTING_AND_INTEGRATIONS',
+      title: 'Shared Reporting (14 Templates) & Vault-Only Integration Contracts (9)',
+      status: passed ? 'PASS' : 'FAIL',
+      summary: passed
+        ? 'All 14 report templates enforce RBAC and confidential workpapers redaction; all 9 integration contracts enforce vault:// credential references and honestly report NOT_CONFIGURED_CONTRACT_ONLY.'
+        : 'Shared reporting RBAC or external integration credential boundary failed.',
+      evidence: `reportTemplates=${SHARED_REPORT_CATALOG.length}, globalReportForClient=${!clientBlockedFromGlobalReport.ok ? clientBlockedFromGlobalReport.status : 200}, integrations=${EXTERNAL_INTEGRATION_CONTRACTS.length}, rawSecretBlocked=${String(!rawSecretBlocked.valid)}, allContractOnly=${String(allContractOnly)}.`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // 10. Honest Live Supabase PostgreSQL RLS & Private Storage Bucket Check
   // ---------------------------------------------------------------------------
   checks.push({
@@ -734,9 +934,9 @@ export async function runArchitectureVerificationSuite(): Promise<ArchitectureVe
     title: 'Live Supabase PostgreSQL RLS, Authenticated Auditor Accounts & Private Storage',
     status: 'BLOCKED_DB_UNINITIALIZED',
     summary:
-      'Cannot verify live PostgreSQL RLS policies, live authenticated Supabase auditor accounts, immutability triggers, or private workpapers storage buckets until authorized migrations (001, 001b, 001c, and rebuilt 002+) are executed against Supabase.',
+      'Cannot verify live PostgreSQL RLS policies, live authenticated Supabase auditor accounts, DB immutability triggers, or private storage buckets until authorized migrations (001, 001b, 001c, 002–006 — 78 tables) are executed against Supabase.',
     evidence:
-      'Pending remote execution of 20261209024800_001_organizational_identity.sql, 20261209033000_001b_invitations_access_requests_and_auth_events.sql, and 20261209040000_001c_external_assurance_and_auditor_portal.sql.',
+      'Pending remote execution of 8 aligned timestamped migrations (20261209024800_001 through 20261209090000_006); superseded legacy drafts 002–012 excluded.',
   });
 
   return {

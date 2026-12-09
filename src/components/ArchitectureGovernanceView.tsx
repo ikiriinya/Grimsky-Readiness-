@@ -32,10 +32,18 @@ import {
   ArchitectureVerificationReport,
   runArchitectureVerificationSuite,
 } from '../services/architectureVerificationSuite';
+import { masterDataRegistry, PRODUCT_MODULES_MASTER } from '../services/masterDataRegistry';
+import { ORGANIZATIONAL_LIFECYCLE_POLICIES } from '../services/organizationalLifecycleService';
+import { RECORD_LIFECYCLE_DEFINITIONS } from '../config/recordLifecyclePolicy';
+import { ENTERPRISE_CONFIGURATION_DOMAINS } from '../config/enterpriseConfigRegistry';
+import { assessmentScopeService } from '../services/assessmentScopeService';
+import { SHARED_REPORT_CATALOG } from '../services/sharedReportingService';
+import { EXTERNAL_INTEGRATION_CONTRACTS } from '../services/externalIntegrationArchitecture';
 
 type GovernanceTab =
   | 'ADMIN_TIERS'
   | 'GLOBAL_KNOWLEDGE'
+  | 'ENTERPRISE_ARCH'
   | 'RULES_AND_WORKFLOWS'
   | 'DATA_GOVERNANCE'
   | 'MIGRATIONS'
@@ -109,9 +117,10 @@ export const ArchitectureGovernanceView: React.FC = () => {
   const tabs: { id: GovernanceTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'ADMIN_TIERS', label: '3 Admin Levels & External Assurance', icon: Lock },
     { id: 'GLOBAL_KNOWLEDGE', label: 'Global Knowledge Registry', icon: BookOpen },
+    { id: 'ENTERPRISE_ARCH', label: 'MDM, Lifecycles, Scopes & Contracts', icon: Layers },
     { id: 'RULES_AND_WORKFLOWS', label: 'Business Rules (16) & Workflow', icon: GitBranch },
     { id: 'DATA_GOVERNANCE', label: 'Data Governance & Storage', icon: Globe },
-    { id: 'MIGRATIONS', label: 'Migration Dependencies', icon: Database },
+    { id: 'MIGRATIONS', label: 'Migration Plan (001–006)', icon: Database },
     { id: 'VERIFICATION', label: 'Multi-Tenant Verification', icon: ShieldCheck },
   ];
 
@@ -292,6 +301,123 @@ export const ArchitectureGovernanceView: React.FC = () => {
         </div>
       )}
 
+      {/* TAB 2B: Enterprise Architecture Registries (MDM, Lifecycles, Scopes, Reports, Integrations) */}
+      {activeTab === 'ENTERPRISE_ARCH' && (
+        <div className="space-y-5 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-[11px] text-slate-500">MDM Domains</div>
+              <div className="text-xl font-bold text-slate-900 mt-1">
+                {masterDataRegistry.getAllDomainDescriptors().length}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5">{PRODUCT_MODULES_MASTER.length} Commercial Modules</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-[11px] text-slate-500">Record Lifecycles</div>
+              <div className="text-xl font-bold text-slate-900 mt-1">
+                {Object.keys(RECORD_LIFECYCLE_DEFINITIONS).length}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Guarded transitions</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-[11px] text-slate-500">Org Lifecycle Ops</div>
+              <div className="text-xl font-bold text-slate-900 mt-1">
+                {ORGANIZATIONAL_LIFECYCLE_POLICIES.length}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Cross-tenant blocked</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-[11px] text-slate-500">Config Domains</div>
+              <div className="text-xl font-bold text-slate-900 mt-1">
+                {ENTERPRISE_CONFIGURATION_DOMAINS.length}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Versioned + MFA gated</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-[11px] text-slate-500">Shared Reports</div>
+              <div className="text-xl font-bold text-slate-900 mt-1">{SHARED_REPORT_CATALOG.length}</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Workpapers redacted</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-[11px] text-slate-500">Integration Contracts</div>
+              <div className="text-xl font-bold text-slate-900 mt-1">{EXTERNAL_INTEGRATION_CONTRACTS.length}</div>
+              <div className="text-[10px] text-amber-700 mt-0.5">Contract-only (0 mock live)</div>
+            </div>
+          </div>
+
+          {/* Multi-Scope GRAM Assessments for Current Org */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <span className="font-semibold text-sm text-slate-900">
+                Multi-Scope GRAM Assessments ({currentOrg.name})
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">
+                Shared-control deduplication + explicit aggregation guard
+              </span>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {assessmentScopeService.listAssessmentsForOrg(currentOrg.id).map((scope) => {
+                const dedup = assessmentScopeService.deduplicateSharedControlsForScope(scope.scopedControls);
+                return (
+                  <div key={scope.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-[#00205b] bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                          {scope.scopeKind}
+                        </span>
+                        <span className="font-bold text-slate-900">{scope.title}</span>
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                          {scope.status}
+                        </span>
+                      </div>
+                      <p className="text-slate-600">
+                        Period: {scope.assessmentPeriodStart} to {scope.assessmentPeriodEnd} · Methodology:{' '}
+                        <span className="font-mono">{scope.methodologyVersion}</span> · Frameworks:{' '}
+                        {Object.keys(scope.applicableFrameworkVersions).join(', ')}
+                      </p>
+                    </div>
+                    <div className="text-right font-mono text-[11px] shrink-0">
+                      <div className="font-bold text-slate-900">Score: {scope.calculatedReadinessIndex}%</div>
+                      <div className="text-slate-500">
+                        {dedup.uniqueControlCount} unique controls ({dedup.duplicateMappingsEliminated} dupes eliminated)
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* External Integration Contracts (Honest Contract-Only Status) */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <span className="font-semibold text-sm text-slate-900">
+                External Integration Architecture (9 Standardized Contracts)
+              </span>
+              <span className="font-mono text-[11px] text-amber-700 font-semibold">
+                Vault Credential References Only · No Fabricated Live Connections
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4">
+              {EXTERNAL_INTEGRATION_CONTRACTS.map((ic) => (
+                <div key={ic.category} className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-bold text-[#00205b]">{ic.category}</span>
+                    <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                      {ic.availabilityStatus}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-slate-900">{ic.displayName}</div>
+                  <div className="text-[11px] text-slate-600">
+                    Auth: {ic.authMethod} · Modules: {ic.targetModules.join(', ')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TAB 3: 16 Platform-Governed Business Rules & Workflow Engine */}
       {activeTab === 'RULES_AND_WORKFLOWS' && (
         <div className="space-y-4">
@@ -396,38 +522,32 @@ export const ArchitectureGovernanceView: React.FC = () => {
                 Critical Pre-Execution Conflict Guard: Uncoordinated Draft Migrations 002–012
               </div>
               <p className="leading-relaxed">
-                Legacy draft files <code className="font-mono bg-amber-100 px-1 rounded">supabase/migrations/002_authentication_and_memberships.sql</code> through <code className="font-mono bg-amber-100 px-1 rounded">012_security_and_access_policies.sql</code> predate the hardened Migration 001 (<code className="font-mono bg-amber-100 px-1 rounded">20261209024800_001_organizational_identity.sql</code>) and reference incompatible helper functions (<code className="font-mono">public.auth_user_id()</code> instead of <code className="font-mono">grimsky_internal.*</code>). Do <strong>NOT</strong> execute legacy 002–012 directly; rebuild subsequent migrations cleanly on top of hardened 001 &amp; 001b.
+                Legacy draft files <code className="font-mono bg-amber-100 px-1 rounded">supabase/migrations/002_authentication_and_memberships.sql</code> through <code className="font-mono bg-amber-100 px-1 rounded">012_security_and_access_policies.sql</code> predate the hardened Migration 001 (<code className="font-mono bg-amber-100 px-1 rounded">20261209024800_001_organizational_identity.sql</code>) and reference incompatible helper functions (<code className="font-mono">public.auth_user_id()</code> instead of <code className="font-mono">grimsky_internal.*</code>). Do <strong>NOT</strong> execute legacy 002–012 directly; archive/remove them before applying the 8 aligned timestamped migrations below (78 tables total).
               </p>
             </div>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-100 font-semibold text-sm text-slate-900">
-              Authoritative Sequential Migration Dependency Plan (Not Yet Executed Remotely)
+              Authoritative 8-Step Sequential Migration Plan (78 Tables — Not Yet Executed Remotely)
             </div>
             <div className="divide-y divide-slate-100">
               {[
-                { seq: '001 (Ready)', file: '20261209024800_001_organizational_identity.sql', status: 'REVIEWED_READY', notes: '13 core identity/tenant/org/RBAC/entitlement tables, grimsky_internal helpers, commercial column protection triggers.' },
-                { seq: '001b (Ready)', file: '20261209033000_001b_invitations_access_requests_and_auth_events.sql', status: 'REVIEWED_READY', notes: 'Invitation tokens, access requests, and auth security events aligned with 001.' },
-                { seq: '001c (Ready)', file: '20261209040000_001c_external_assurance_and_auditor_portal.sql', status: 'REVIEWED_READY', notes: '13 independent External Assurance & Auditor Portal tables, audit firms, engagement scopes, immutability triggers, confidential workpapers isolation RLS, and INTERNAL_AUDITOR RBAC separation.' },
-                { seq: '002 (Rebuild)', file: '002_global_knowledge_registry.sql', status: 'REBUILD_REQUIRED', notes: 'Versioned frameworks, obligations, common controls, GRAM methodology, jurisdictions, templates.' },
-                { seq: '003 (Rebuild)', file: '003_assessments_controls_and_snapshots.sql', status: 'REBUILD_REQUIRED', notes: 'Org controls, assessment instances, indicator evaluations, readiness gates, immutable snapshots.' },
-                { seq: '004 (Rebuild)', file: '004_documents_evidence_and_approvals.sql', status: 'REBUILD_REQUIRED', notes: 'Shared documents, private storage metadata, 9-state approvals with DB-enforced SoD & version checks.' },
-                { seq: '005 (Rebuild)', file: '005_risks_governance_assurance_trust.sql', status: 'REBUILD_REQUIRED', notes: 'Unified risk register, policies, workforce training, internal audit linkage, trust center disclosures.' },
-                { seq: '006 (Rebuild)', file: '006_workflows_notifications_audit_and_governance.sql', status: 'REBUILD_REQUIRED', notes: 'Idempotent workflow events, tasks, redacted notifications, append-only audit logs, data governance profiles.' },
+                { seq: '001 (13 tables)', file: '20261209024800_001_organizational_identity.sql', status: 'REVIEWED_READY', notes: 'Core identity, clients, tenants, organizations, org units, RBAC, memberships, advisor assignments, commercial entitlements, grimsky_internal helpers, and commercial column protection triggers.' },
+                { seq: '001b (3 tables)', file: '20261209033000_001b_invitations_access_requests_and_auth_events.sql', status: 'REVIEWED_READY', notes: 'Invitation tokens, access requests, and authentication security events aligned with Migration 001.' },
+                { seq: '001c (13 tables)', file: '20261209040000_001c_external_assurance_and_auditor_portal.sql', status: 'REVIEWED_READY', notes: 'Independent External Assurance & Auditor Portal tables, audit firms, engagement scopes, immutability triggers, confidential workpapers isolation RLS, and INTERNAL_AUDITOR separation.' },
+                { seq: '002 (15 tables)', file: '20261209050000_002_global_knowledge_and_master_data.sql', status: 'REVIEWED_READY', notes: 'Versioned global frameworks, obligations, common controls, GRAM methodology, jurisdictions, authorities, industries, risk/document classifications, templates, and regulatory alerts.' },
+                { seq: '003 (9 tables)', file: '20261209060000_003_assessments_controls_and_readiness_engine.sql', status: 'REVIEWED_READY', notes: 'Org frameworks, multi-scope GRAM assessments, org controls, cross-framework mappings, indicator evaluations, observations, readiness gates, immutable snapshots, and remediation actions.' },
+                { seq: '004 (6 tables)', file: '20261209070000_004_documents_evidence_and_approvals.sql', status: 'REVIEWED_READY', notes: 'Shared private documents, immutable document versions, compliance evidence artifacts, entity linkage, and 9-state approvals with DB-enforced SoD & optimistic concurrency triggers.' },
+                { seq: '005 (12 tables)', file: '20261209080000_005_risks_governance_workforce_and_trust.sql', status: 'REVIEWED_READY', notes: 'Unified risk register, treatments, governance policies, attestations, committee decisions, workforce trainings, internal audits, vendors, continuous monitoring, and trust center disclosures.' },
+                { seq: '006 (7 tables)', file: '20261209090000_006_workflows_notifications_integrations_and_governance.sql', status: 'REVIEWED_READY', notes: 'Idempotent workflow events, tasks, redacted notifications, append-only audit logs, data governance profiles, enterprise config versions, vault-only integrations, and cross-tenant transfer guards.' },
               ].map((m) => (
                 <div key={m.seq} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <div className="font-mono font-bold text-slate-900">{m.seq} · {m.file}</div>
                     <p className="text-slate-600 mt-0.5">{m.notes}</p>
                   </div>
-                  <span
-                    className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded shrink-0 self-start sm:self-center ${
-                      m.status === 'REVIEWED_READY'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
+                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded shrink-0 self-start sm:self-center bg-emerald-100 text-emerald-800">
                     {m.status}
                   </span>
                 </div>

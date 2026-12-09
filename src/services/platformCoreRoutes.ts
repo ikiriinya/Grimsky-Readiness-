@@ -44,6 +44,17 @@ import {
   ACTUAL_INFRASTRUCTURE_REGION,
   dataGovernanceAndDocumentsService,
 } from './dataGovernanceAndDocumentsService';
+import { masterDataRegistry } from './masterDataRegistry';
+import { organizationalLifecycleService } from './organizationalLifecycleService';
+import {
+  RECORD_LIFECYCLE_DEFINITIONS,
+  validateRecordLifecycleTransition,
+  LifecycleEntityType,
+} from '../config/recordLifecyclePolicy';
+import { enterpriseConfigRegistry } from '../config/enterpriseConfigRegistry';
+import { assessmentScopeService } from './assessmentScopeService';
+import { sharedReportingService, SharedReportType } from './sharedReportingService';
+import { externalIntegrationArchitecture } from './externalIntegrationArchitecture';
 import {
   DeploymentEnvironment,
   EnvironmentPolicy,
@@ -645,6 +656,169 @@ export function createPlatformCoreRouter(): Router {
       isGlobalAdmin: auth.isPlatformAdmin,
     });
     return sendOk(res, { events }, { organizationId: auth.organizationId, total: events.length });
+  });
+
+  // 11. Authoritative Master Data Catalog (18 Domains)
+  router.get('/master-data', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    return sendOk(res, masterDataRegistry.getMasterCatalogSnapshot(), {
+      organizationId: auth.organizationId,
+    });
+  });
+
+  // 12. Organizational & Record Lifecycle Policies
+  router.get('/lifecycles', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    const orgId = auth.organizationId || 'org-acme-001';
+    return sendOk(
+      res,
+      {
+        organizationRecord: organizationalLifecycleService.getRecord(orgId),
+        organizationalPolicies: organizationalLifecycleService.getLifecyclePolicies(),
+        recordLifecycleDefinitions: RECORD_LIFECYCLE_DEFINITIONS,
+      },
+      { organizationId: orgId }
+    );
+  });
+
+  router.post('/lifecycles/validate-transition', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    const schema = z.object({
+      entityType: z.string().min(2),
+      fromStatus: z.string().min(2),
+      toStatus: z.string().min(2),
+      approvalSatisfied: z.boolean().default(false),
+      sameActorAsSubmitter: z.boolean().default(false),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendErr(res, 400, 'INVALID_TRANSITION_CHECK', 'Invalid transition payload.', parsed.error.flatten());
+    }
+    if (!(parsed.data.entityType in RECORD_LIFECYCLE_DEFINITIONS)) {
+      return sendErr(res, 400, 'UNKNOWN_ENTITY_TYPE', 'Unsupported lifecycle entity type.');
+    }
+    const check = validateRecordLifecycleTransition({
+      entityType: parsed.data.entityType as LifecycleEntityType,
+      fromStatus: parsed.data.fromStatus,
+      toStatus: parsed.data.toStatus,
+      callerPermissions: auth.permissions,
+      approvalSatisfied: parsed.data.approvalSatisfied,
+      sameActorAsSubmitter: parsed.data.sameActorAsSubmitter,
+    });
+    if (!check.allowed) {
+      return sendErr(res, check.status, check.code, check.message);
+    }
+    return sendOk(res, { permitted: true, rule: check.rule }, { organizationId: auth.organizationId });
+  });
+
+  // 13. Enterprise Configuration Domains (13 Domains)
+  router.get('/enterprise-config', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    return sendOk(
+      res,
+      {
+        domains: enterpriseConfigRegistry.listDomains(),
+        changeLog: enterpriseConfigRegistry.getChangeLog(),
+      },
+      { organizationId: auth.organizationId }
+    );
+  });
+
+  // 14. Multi-Scope GRAM Assessments & Safe Aggregation
+  router.get('/assessment-scopes', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    const orgId = auth.organizationId || 'org-acme-001';
+    const assessments = assessmentScopeService.listAssessmentsForOrg(orgId);
+    return sendOk(res, { assessments }, { organizationId: orgId, total: assessments.length });
+  });
+
+  router.post('/assessment-scopes/aggregate', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    const orgId = auth.organizationId || 'org-acme-001';
+    const schema = z.object({
+      assessmentIds: z.array(z.string().min(1)).min(2),
+      aggregationMethod: z.enum([
+        'NONE',
+        'WEIGHTED_CONTROL_DEDUPLICATED',
+        'MINIMUM_READINESS_CONSERVATIVE',
+        'EXPLICIT_SUBSIDIARY_ROLLUP',
+      ]),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendErr(res, 400, 'INVALID_AGGREGATION_REQUEST', 'Invalid aggregation payload.', parsed.error.flatten());
+    }
+    const result = assessmentScopeService.aggregateAssessmentsSafely({
+      organizationId: orgId,
+      assessmentIds: parsed.data.assessmentIds,
+      aggregationMethod: parsed.data.aggregationMethod,
+    });
+    if (!result.ok) {
+      return sendErr(res, result.status, result.code, result.message);
+    }
+    return sendOk(res, result, { organizationId: orgId });
+  });
+
+  // 15. Shared Enterprise Reporting (14 Standardized Report Templates)
+  router.get('/reports/catalog', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    return sendOk(
+      res,
+      { templates: sharedReportingService.listCatalog() },
+      { organizationId: auth.organizationId, total: sharedReportingService.listCatalog().length }
+    );
+  });
+
+  router.post('/reports/generate', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    const orgId = auth.organizationId || 'org-acme-001';
+    const schema = z.object({
+      reportType: z.enum([
+        'EXECUTIVE_READINESS',
+        'FRAMEWORK_COVERAGE',
+        'REGULATORY_OBLIGATION_COVERAGE',
+        'CONTROL_EFFECTIVENESS',
+        'RISK_EXPOSURE',
+        'EVIDENCE_ASSURANCE',
+        'GOVERNANCE_MATURITY',
+        'WORKFORCE_COMPLIANCE',
+        'AUDIT_FINDINGS',
+        'REMEDIATION_PERFORMANCE',
+        'HISTORICAL_READINESS_TRENDS',
+        'ADVISOR_PORTFOLIO_PERFORMANCE',
+        'APPROVED_TRUST_DISCLOSURES',
+        'COMMERCIAL_AND_PLATFORM_OPERATIONS',
+      ]),
+      assessmentScopeId: z.string().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendErr(res, 400, 'INVALID_REPORT_REQUEST', 'Invalid report request.', parsed.error.flatten());
+    }
+    const tier = deriveAdministrativeTier({
+      isPlatformAdmin: auth.isPlatformAdmin,
+      isGrimskyAdvisor: auth.isGrimskyAdvisor,
+      userCategory: auth.userCategory,
+    });
+    const generated = sharedReportingService.generateReport({
+      reportType: parsed.data.reportType as SharedReportType,
+      organizationId: orgId,
+      assessmentScopeId: parsed.data.assessmentScopeId,
+      callerTier: tier,
+      callerUserId: auth.userProfileId || auth.authUserId,
+      callerEmail: auth.email,
+    });
+    if (!generated.ok) {
+      return sendErr(res, generated.status, generated.code, generated.message);
+    }
+    return sendOk(res, { report: generated.report }, { organizationId: orgId });
+  });
+
+  // 16. External Integration Architecture Contracts (9 Categories — Honest Non-Fabricated Status)
+  router.get('/integrations/contracts', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    const auth = req.grimskyAuth!;
+    const contracts = externalIntegrationArchitecture.listContracts();
+    return sendOk(res, { contracts }, { organizationId: auth.organizationId, total: contracts.length });
   });
 
   return router;
