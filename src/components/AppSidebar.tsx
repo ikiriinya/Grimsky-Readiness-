@@ -100,6 +100,7 @@ export const MODULE_SECONDARY_NAV: Record<
     { id: 'acceptance-tests', label: 'Engine Validation Tests' },
   ],
   SETTINGS: [
+    { id: 'backend-infrastructure', label: 'Backend Infrastructure' },
     { id: 'how-calculated', label: 'How Readiness Is Calculated' },
     { id: 'billing', label: 'Plans & Entitlements' },
     { id: 'schema-studio', label: 'Prisma & RLS Schema' },

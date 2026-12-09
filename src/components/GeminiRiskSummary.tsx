@@ -2,7 +2,7 @@
 // GRIMSKY READINESS — Gemini AI Compliance Risk Summary & Remediation
 // Component: GeminiRiskSummary.tsx
 // Features: Generates executive risk summary paragraph and natural language
-//           remediation suggestions using Gemini 3.8 Flash via backend API.
+//           remediation suggestions using Gemini 4 Hydrogen via backend API.
 // ==============================================================================
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -130,22 +130,18 @@ export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
             organizationName: currentOrg.name,
             activeFrameworks: currentOrg.activeFrameworks,
             failingControls: failingControlsContext,
+            force,
           }),
         });
 
-        if (!response.ok) {
-          throw new Error(`Server returned HTTP ${response.status}`);
+        const json = await response.json().catch(() => ({}));
+        if (!response.ok || !json.success || !json.data) {
+          throw new Error(json.error || `Risk synthesis unavailable (HTTP ${response.status}).`);
         }
 
-        const json = await response.json();
-        if (json.success && json.data) {
-          setAnalysisData(json.data);
-        } else {
-          throw new Error(json.error || 'Failed to synthesize risk summary');
-        }
+        setAnalysisData(json.data);
       } catch (err: any) {
-        console.error('Failed to generate risk summary:', err);
-        setError(err.message);
+        setError(err.message || 'Unable to generate risk summary.');
       } finally {
         setIsLoading(false);
       }
@@ -153,10 +149,11 @@ export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
     [failingControlsContext, currentOrg, perspective, backendRole]
   );
 
-  // Automatically fetch on mount or when failing controls change
+  // Clear stale cached UI state if organization changes; user triggers synthesis on demand to preserve quota
   useEffect(() => {
-    fetchRiskSummary();
-  }, [fetchRiskSummary]);
+    setAnalysisData(null);
+    setError(null);
+  }, [currentOrg.id]);
 
   const handleCopyText = () => {
     if (!analysisData) return;
@@ -169,7 +166,7 @@ export const GeminiRiskSummary: React.FC<GeminiRiskSummaryProps> = ({
 
     const fullText = `GRIMSKY READINESS — EXECUTIVE RISK SUMMARY & REMEDIATION PLAN
 Organization: ${currentOrg.name}
-Model: ${analysisData.modelUsed || 'Gemini 3.8 Flash'}
+Model: ${analysisData.modelUsed || 'gemini-4-hydrogen'}
 Urgency: ${analysisData.urgencyLevel} (Audit Risk Index: ${analysisData.overallRiskScore}/100)
 Est. Remediation Timeframe: ${analysisData.estimatedRemediationDays} business days
 
@@ -197,23 +194,22 @@ ${suggestionsText}
       <div className="p-5 sm:p-6 bg-gradient-to-r from-slate-900 via-[#00205b] to-slate-900 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5">
           <div className="p-2.5 bg-blue-500/20 text-blue-300 border border-blue-400/30 rounded-lg shrink-0 shadow-xs">
-            <Sparkles className="w-5 h-5 text-blue-300 animate-pulse" />
+            <Sparkles className="w-5 h-5 text-blue-300" />
           </div>
 
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-blue-400/20 text-blue-200 border border-blue-300/30 uppercase tracking-wider">
-                AI Audit Intelligence
-              </span>
-              <span className="font-mono text-[11px] text-blue-200">
-                Gemini 3.8 Flash • Continuous Telemetry Synthesis
+            <div className="flex flex-wrap items-center gap-2 text-xs text-blue-200">
+              <span className="font-semibold text-white">AI Audit Intelligence</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-[11px]">
+                Gemini 4 Hydrogen · On-Demand Telemetry Synthesis
               </span>
             </div>
             <h3 className="font-bold text-lg sm:text-xl text-white tracking-tight flex items-center gap-2">
               Executive Risk Summary & Remediation Plan
             </h3>
             <p className="text-xs text-blue-100/80 leading-relaxed max-w-3xl">
-              Automated root-cause analysis synthesizes active telemetry check drift across AWS, GitHub, and Google Workspace to generate immediate, audit-ready engineering remediation instructions.
+              Synthesizes active telemetry check exceptions across AWS, GitHub, and Google Workspace into concise, audit-ready engineering remediation steps.
             </p>
           </div>
         </div>
@@ -232,13 +228,19 @@ ${suggestionsText}
           )}
 
           <button
-            onClick={() => fetchRiskSummary(true)}
+            onClick={() => fetchRiskSummary(Boolean(analysisData))}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-blue-500 hover:bg-blue-400 text-white rounded-lg shadow-xs transition-colors disabled:opacity-60"
-            title="Regenerate analysis with Gemini"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-blue-500 hover:bg-blue-400 text-white rounded-lg shadow-xs transition-colors disabled:opacity-60 whitespace-nowrap"
+            title="Generate risk analysis with Gemini"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>{isLoading ? 'Synthesizing...' : 'Regenerate'}</span>
+            <span>
+              {isLoading
+                ? 'Synthesizing...'
+                : analysisData
+                ? 'Regenerate'
+                : 'Generate Risk Summary'}
+            </span>
           </button>
 
           <button
@@ -254,31 +256,53 @@ ${suggestionsText}
       {/* Main Content Area */}
       {isExpanded && (
         <div className="p-5 sm:p-6 space-y-5">
+          {/* Ready On-Demand State */}
+          {!isLoading && !analysisData && !error && (
+            <div className="py-5 px-4 rounded-lg bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-900">
+                  {failingControlsContext.length} high-priority failing telemetry controls queued for synthesis
+                </p>
+                <p className="text-xs text-slate-600">
+                  Click <strong className="text-slate-800">Generate Risk Summary</strong> to analyze{' '}
+                  {failingControlsContext.map((c) => c.code.toUpperCase()).join(', ')} with Gemini 4 Hydrogen and produce step-by-step remediation instructions.
+                </p>
+              </div>
+              <button
+                onClick={() => fetchRiskSummary(false)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#00205b] hover:bg-[#001740] text-white rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Generate Risk Summary
+              </button>
+            </div>
+          )}
+
           {/* Loading Shimmer State */}
           {isLoading && !analysisData && (
-            <div className="py-10 text-center space-y-3">
-              <RefreshCw className="w-8 h-8 animate-spin text-[#00205b] mx-auto" />
+            <div className="py-8 text-center space-y-3">
+              <RefreshCw className="w-7 h-7 animate-spin text-[#00205b] mx-auto" />
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-slate-800">
-                  Synthesizing telemetry logs with Gemini 3.8 Flash...
+                  Synthesizing telemetry findings with Gemini 4 Hydrogen...
                 </p>
                 <p className="text-xs text-slate-500 font-mono">
-                  Evaluating AWS IAM policies, vendor certifications, and prompt injection vectors
+                  Evaluating failing controls across {currentOrg.activeFrameworks.join(', ')}
                 </p>
               </div>
             </div>
           )}
 
           {/* Error Banner */}
-          {error && !analysisData && (
-            <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg flex items-center justify-between text-xs text-rose-800">
-              <div className="flex items-center gap-2">
-                <AlertOctagon className="w-4 h-4 text-rose-600" />
-                <span>Synthesis error: {error}</span>
+          {error && (
+            <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-800">
+              <div className="flex items-start gap-2">
+                <AlertOctagon className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{error}</span>
               </div>
               <button
                 onClick={() => fetchRiskSummary(true)}
-                className="font-bold underline hover:text-rose-900"
+                className="font-bold underline hover:text-rose-900 whitespace-nowrap self-end sm:self-auto"
               >
                 Retry
               </button>
@@ -319,7 +343,7 @@ ${suggestionsText}
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase">AI Model Engine</span>
                   <span className="font-semibold text-slate-700 mt-0.5 truncate block" title={analysisData.modelUsed}>
-                    {analysisData.modelUsed || 'gemini-3.8-flash'}
+                    {analysisData.modelUsed || 'gemini-4-hydrogen'}
                   </span>
                 </div>
               </div>

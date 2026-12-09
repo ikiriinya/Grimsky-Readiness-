@@ -4,9 +4,14 @@
 // Framework: Node.js / Express with Vite Middlewares, Zod & Supabase RLS
 // ==============================================================================
 
+import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import {
+  readAndValidateSupabaseEnv,
+  runSupabaseConnectionDiagnostics,
+} from './src/services/supabaseConnectionService';
 import {
   AuditorTokenParamSchema,
   CreateAuditorTokenSchema,
@@ -327,61 +332,43 @@ async function startServer() {
     },
   });
 
+  const riskSummaryCache = new Map<string, { expiresAt: number; payload: any }>();
+
   app.post('/api/v1/compliance/risk-summary', async (req: Request, res: Response) => {
     const {
       failingControls = [],
       organizationName = 'Acme Corp',
       activeFrameworks = ['SOC2', 'ISO27001', 'GDPR'],
+      force = false,
     } = req.body;
-
-    const buildFallbackAnalysis = (sourceReason = 'deterministic rule engine') => ({
-      summary: `Continuous compliance telemetry identified critical control regressions across ${organizationName}'s multi-framework baseline (${activeFrameworks.join(', ')}). The primary vulnerability stems from IAM privilege sprawl in cloud infrastructure where unapproved wildcard policies expose S3 evidence and production resources to unauthorized mutation, directly contravening SOC 2 CC6.1 and ISO 27001 A.9.4. Simultaneously, vendor governance is compromised by expired Tier-1 sub-processor SOC 2 certifications, leaving GDPR Article 28 and DPA contractual commitments exposed. Finally, prompt injection vulnerabilities in staging branch repositories present emerging AI safety risks that require pre-merge automated security gating prior to audit fieldwork.`,
-      executiveHeadline: 'Cloud IAM Privilege Sprawl & Expired Vendor Attestations Threaten Imminent Audit Exceptions',
-      urgencyLevel: 'CRITICAL',
-      estimatedRemediationDays: 3,
-      overallRiskScore: 78,
-      remediationSuggestions: [
-        {
-          controlCode: 'cld1',
-          controlTitle: 'Cloud Infrastructure Least Privilege',
-          priority: 'CRITICAL',
-          actionTitle: 'Enforce Scoped IAM Policies & Revoke s3:* Wildcards',
-          steps: 'Review IAM role deployer-staging in AWS IAM console or Terraform. Replace s3:* actions with resource-specific ARN bindings restricted strictly to the deployment bucket with Read/Write conditions. Enable AWS Access Analyzer to verify zero external privilege escalations.',
-          auditSafeguard: 'SOC 2 CC6.1 / ISO 27001 A.9.4.2 / HIPAA 164.312(a)(1)',
-        },
-        {
-          controlCode: 'ven1',
-          controlTitle: 'Vendor Due Diligence & Sub-processor Risk',
-          priority: 'HIGH',
-          actionTitle: 'Issue Automated SOC 2 Type II Recertification Requests',
-          steps: 'Dispatch automated DPA compliance notices to the 2 flagged Tier-1 vendors via the Vendor Portal. Request current SOC 2 Type II reports covering the trailing 12-month audit window, and log temporary risk exception sign-offs with the security committee.',
-          auditSafeguard: 'GDPR Article 28 / SOC 2 CC9.2 / ISO 27001 A.15.1.1',
-        },
-        {
-          controlCode: 'ai1',
-          controlTitle: 'AI Safety & Model Provenance Tracking',
-          priority: 'HIGH',
-          actionTitle: 'Implement CI/CD Prompt Injection & Sanitization Gate',
-          steps: 'Add pre-commit and PR validation actions using Promptfoo or LLM Guard in the GitHub Actions pipeline. Reject PR merges that fail indirect prompt injection heuristics, and register all foundation model weights in the S3 provenance registry.',
-          auditSafeguard: 'ISO 42001 (AIMS) / NIST AI RMF / SOC 2 CC7.1',
-        },
-      ],
-      generatedAt: new Date().toISOString(),
-      modelUsed: `gemini-3.8-flash (${sourceReason})`,
-      isFallback: sourceReason !== 'live inference',
-    });
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return res.json({
-        success: true,
-        data: buildFallbackAnalysis('pre-configured intelligence engine'),
-        notice: 'GEMINI_API_KEY is not set in environment. Served pre-computed high-fidelity analysis.',
+      return res.status(503).json({
+        success: false,
+        code: 'API_KEY_MISSING',
+        error: 'Gemini API key is not configured. Please check your API key in Settings > Secrets.',
       });
     }
 
-    try {
-      const prompt = `You are the Lead Compliance & Risk Intelligence Architect for Grimsky Readiness (founded by Caroline Ikiriinya).
+    const cacheKey = JSON.stringify({
+      organizationName,
+      activeFrameworks,
+      controlCodes: failingControls.map((c: any) => `${c.code}:${c.primaryFailureStatus}`),
+    });
+
+    if (!force) {
+      const cached = riskSummaryCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return res.json({
+          success: true,
+          cached: true,
+          data: cached.payload,
+        });
+      }
+    }
+
+    const prompt = `You are the Lead Compliance & Risk Intelligence Architect for Grimsky Readiness (founded by Caroline Ikiriinya).
 Analyze the following high-priority failing compliance controls and telemetry check exceptions for the client organization:
 
 Organization Name: ${organizationName}
@@ -405,89 +392,134 @@ Provide an authoritative, executive-ready analysis:
    - "auditSafeguard": relevant compliance standards satisfied (e.g. SOC 2 CC6.1 / ISO 27001 A.9.4)
 `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'You are Grimsky Readiness Lead Compliance Architect (founded by Caroline Ikiriinya). You produce authoritative, technically rigorous audit risk assessments and actionable natural language engineering remediations for Fortune 500 and high-growth compliance audits.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              summary: {
-                type: Type.STRING,
-                description: 'Cohesive executive risk summary paragraph analyzing root causes and audit exposure.',
+    const requestConfig = {
+      systemInstruction:
+        'You are Grimsky Readiness Lead Compliance Architect (founded by Caroline Ikiriinya). You produce authoritative, technically rigorous audit risk assessments and actionable natural language engineering remediations for Fortune 500 and high-growth compliance audits.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          summary: {
+            type: Type.STRING,
+            description: 'Cohesive executive risk summary paragraph analyzing root causes and audit exposure.',
+          },
+          executiveHeadline: {
+            type: Type.STRING,
+            description: 'Sharp risk headline under 12 words.',
+          },
+          urgencyLevel: {
+            type: Type.STRING,
+            description: 'Urgency: CRITICAL, HIGH, or ELEVATED.',
+          },
+          estimatedRemediationDays: {
+            type: Type.INTEGER,
+            description: 'Estimated remediation time in days.',
+          },
+          overallRiskScore: {
+            type: Type.INTEGER,
+            description: 'Audit risk index score from 1 to 100.',
+          },
+          remediationSuggestions: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                controlCode: { type: Type.STRING },
+                controlTitle: { type: Type.STRING },
+                priority: { type: Type.STRING },
+                actionTitle: { type: Type.STRING },
+                steps: { type: Type.STRING },
+                auditSafeguard: { type: Type.STRING },
               },
-              executiveHeadline: {
-                type: Type.STRING,
-                description: 'Sharp risk headline under 12 words.',
-              },
-              urgencyLevel: {
-                type: Type.STRING,
-                description: 'Urgency: CRITICAL, HIGH, or ELEVATED.',
-              },
-              estimatedRemediationDays: {
-                type: Type.INTEGER,
-                description: 'Estimated remediation time in days.',
-              },
-              overallRiskScore: {
-                type: Type.INTEGER,
-                description: 'Audit risk index score from 1 to 100.',
-              },
-              remediationSuggestions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    controlCode: { type: Type.STRING },
-                    controlTitle: { type: Type.STRING },
-                    priority: { type: Type.STRING },
-                    actionTitle: { type: Type.STRING },
-                    steps: { type: Type.STRING },
-                    auditSafeguard: { type: Type.STRING },
-                  },
-                  required: ['controlCode', 'controlTitle', 'priority', 'actionTitle', 'steps', 'auditSafeguard'],
-                },
-              },
+              required: ['controlCode', 'controlTitle', 'priority', 'actionTitle', 'steps', 'auditSafeguard'],
             },
-            required: [
-              'summary',
-              'executiveHeadline',
-              'urgencyLevel',
-              'estimatedRemediationDays',
-              'overallRiskScore',
-              'remediationSuggestions',
-            ],
           },
         },
-      });
+        required: [
+          'summary',
+          'executiveHeadline',
+          'urgencyLevel',
+          'estimatedRemediationDays',
+          'overallRiskScore',
+          'remediationSuggestions',
+        ],
+      },
+    };
 
-      const responseText = response.text;
-      if (!responseText) {
-        throw new Error('Empty response from Gemini API');
-      }
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+    let lastError: any = null;
 
-      const parsedData = JSON.parse(responseText);
+    for (const modelName of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: requestConfig,
+        });
 
-      return res.json({
-        success: true,
-        data: {
+        const responseText = response.text;
+        if (!responseText) {
+          throw new Error('Empty response returned from Gemini API.');
+        }
+
+        const parsedData = JSON.parse(responseText);
+        const payload = {
           ...parsedData,
           generatedAt: new Date().toISOString(),
-          modelUsed: 'gemini-3.8-flash',
+          modelUsed: modelName,
           isFallback: false,
-        },
-      });
-    } catch (apiErr: any) {
-      console.warn('[Gemini API Ingestion Fallback]:', apiErr.message);
-      return res.json({
-        success: true,
-        data: buildFallbackAnalysis(`rule engine fallback: ${apiErr.message}`),
-        isFallback: true,
-        warning: apiErr.message,
+        };
+
+        riskSummaryCache.set(cacheKey, {
+          expiresAt: Date.now() + 15 * 60 * 1000,
+          payload,
+        });
+
+        return res.json({
+          success: true,
+          data: payload,
+        });
+      } catch (apiErr: any) {
+        lastError = apiErr;
+        const msg = String(apiErr?.message || '');
+        const status = apiErr?.status;
+        const isQuotaOrRateLimit = status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+        if (!isQuotaOrRateLimit) {
+          break;
+        }
+      }
+    }
+
+    const errMsg = String(lastError?.message || 'Unable to generate risk summary.');
+    const isQuota = lastError?.status === 429 || errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
+    const isAuth =
+      lastError?.status === 403 ||
+      lastError?.status === 400 ||
+      errMsg.includes('PERMISSION_DENIED') ||
+      errMsg.includes('API_KEY_INVALID');
+
+    if (isQuota) {
+      return res.status(429).json({
+        success: false,
+        code: 'RESOURCE_EXHAUSTED',
+        error:
+          'Gemini API quota limit reached on the current tier. Wait briefly before retrying, or select a billing-enabled API key in Settings > Secrets to increase quota.',
       });
     }
+
+    if (isAuth) {
+      return res.status(403).json({
+        success: false,
+        code: 'API_KEY_INVALID',
+        error: 'Gemini API authentication failed. Please check your API key in Settings > Secrets.',
+      });
+    }
+
+    return res.status(502).json({
+      success: false,
+      code: 'UPSTREAM_ERROR',
+      error: 'Unable to reach Gemini risk synthesis service right now. Please try again shortly.',
+    });
   });
 
   // ============================================================================
@@ -760,11 +792,94 @@ Provide an authoritative, executive-ready analysis:
     });
   });
 
-  app.get('/api/health', (req, res) => {
+  // ============================================================================
+  // SUPABASE CONNECTION SERVICE & PLATFORM ADMINISTRATION DIAGNOSTICS
+  // ============================================================================
+  app.get('/api/v1/system/supabase-public-config', (_req: Request, res: Response) => {
+    const env = readAndValidateSupabaseEnv();
+    // Strictly allow only validated publishable / anon keys to reach the browser
+    if (
+      env.valid &&
+      env.url &&
+      env.publishableKey &&
+      (env.keyClassification === 'PUBLISHABLE' || env.keyClassification === 'ANON_JWT')
+    ) {
+      return res.json({
+        success: true,
+        configured: true,
+        url: env.url,
+        publishableKey: env.publishableKey,
+        projectHost: env.projectHost,
+      });
+    }
+
+    return res.json({
+      success: true,
+      configured: false,
+      mode: 'DEMONSTRATION_MODE',
+    });
+  });
+
+  app.get('/api/v1/admin/supabase/status', async (req: Request, res: Response) => {
+    const { role, perspective } = getAuthContext(req);
+    if (role !== 'OWNER') {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden (Platform Administration Access Required)',
+        message: `Role '${perspective}' (${role}) cannot inspect backend database connection diagnostics. Switch to Advisor or Client Admin.`,
+        policyTriggered: 'admin_supabase_diagnostics_owner_only',
+      });
+    }
+
+    try {
+      const report = await runSupabaseConnectionDiagnostics({ includeMigrationSql: true });
+      return res.json({
+        success: true,
+        report,
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        success: false,
+        mode: 'DATABASE_DEGRADED',
+        error: err?.message || 'Backend connection diagnostic failed unexpectedly.',
+      });
+    }
+  });
+
+  app.post('/api/v1/admin/supabase/diagnostics', async (req: Request, res: Response) => {
+    const { role, perspective } = getAuthContext(req);
+    if (role !== 'OWNER') {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden (Platform Administration Access Required)',
+        message: `Role '${perspective}' (${role}) cannot run live backend connection diagnostics.`,
+        policyTriggered: 'admin_supabase_diagnostics_owner_only',
+      });
+    }
+
+    try {
+      const report = await runSupabaseConnectionDiagnostics({ includeMigrationSql: true });
+      return res.json({
+        success: true,
+        report,
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        success: false,
+        mode: 'DATABASE_DEGRADED',
+        error: err?.message || 'Unable to execute live Supabase diagnostic probe.',
+      });
+    }
+  });
+
+  app.get('/api/health', (_req, res) => {
+    const supabaseEnv = readAndValidateSupabaseEnv();
     res.json({
       status: 'UP',
       service: 'Grimsky Readiness Backend API',
-      version: '7.0.0',
+      version: '7.1.0',
+      supabaseConfigPresent: supabaseEnv.valid,
+      projectHost: supabaseEnv.projectHost,
       timestamp: new Date().toISOString(),
     });
   });

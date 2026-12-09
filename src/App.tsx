@@ -28,6 +28,7 @@ import { MethodologyTransparencyView } from './components/gram/MethodologyTransp
 import { BillingView } from './components/BillingView';
 import { SchemaStudio } from './components/SchemaStudio';
 import { ApiTesterView } from './components/ApiTesterView';
+import { BackendConnectionStatusView } from './components/BackendConnectionStatusView';
 import { RbacGuardModal } from './components/RbacGuardModal';
 import { useAuthSession } from './context/AuthSessionContext';
 import { useGramAssessment } from './context/GramAssessmentContext';
@@ -86,7 +87,7 @@ export default function App() {
         if (data.success && data.checks) setTelemetry(data.checks);
       })
       .catch(() => {});
-  }, [currentOrg.id, perspective, fetchApi]);
+  }, [currentOrg.id, perspective]);
 
   // Route Auditors cleanly to Auditor Collaboration inside Grimsky Assurance
   useEffect(() => {
@@ -241,6 +242,10 @@ export default function App() {
 
           {activeSection === 'SETTINGS' && (
             <div className="space-y-6">
+              {(activeSubView === 'backend-infrastructure' ||
+                activeSubView === 'backend-connection') && (
+                <BackendConnectionStatusView onAttemptRestrictedAction={triggerRbacGuard} />
+              )}
               {activeSubView === 'how-calculated' && <MethodologyTransparencyView />}
               {activeSubView === 'billing' && (
                 <BillingView

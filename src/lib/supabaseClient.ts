@@ -1,21 +1,133 @@
 // ==============================================================================
-// GRIMSKY READINESS — Supabase Client & Active JWT Session Management
+// GRIMSKY READINESS — Shared Frontend Supabase Client & Demonstration Auth Helper
 // Founder & Lead Architect: Caroline Ikiriinya
+//
+// Design Rules:
+// - Never hardcodes fake Supabase URLs or mock API keys as live credentials.
+// - Never accepts or exposes secret / service_role keys in frontend code.
+// - Separates Demonstration Mode (prototype role-switching JWT) from real
+//   Supabase client initialization.
 // ==============================================================================
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { UserPerspectiveRole, MembershipRole, JwtSession } from '../types/schema';
 
-// Supabase Environment Credentials (uses environment variables or local fallback for preview)
-const SUPABASE_URL = (import.meta as any).env?.VITE_SUPABASE_URL || 'https://grimsky-readiness.supabase.co';
-const SUPABASE_ANON_KEY = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.grimsky-anon-key-mock-development';
+let browserSupabaseClient: SupabaseClient | null = null;
+let configuredProjectHost: string | null = null;
 
-export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-  },
-});
+function isSafeBrowserPublishableKey(rawKey?: string): boolean {
+  const key = (rawKey || '').trim();
+  if (!key || key.includes('mock-development') || key.startsWith('sb_secret_')) {
+    return false;
+  }
+  if (key.startsWith('sb_publishable_')) {
+    return key.length >= 24;
+  }
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+      if (payload?.role === 'service_role') {
+        return false;
+      }
+      return payload?.role === 'anon' || payload?.iss === 'supabase';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function isSafeHttpsSupabaseUrl(rawUrl?: string): boolean {
+  try {
+    const parsed = new URL((rawUrl || '').trim());
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname !== 'localhost' &&
+      parsed.hostname !== '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Initializes the shared browser @supabase/supabase-js client strictly from
+ * verified public config (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY).
+ * Returns null if unconfigured or if an unsafe secret key is detected.
+ */
+export function initializeBrowserSupabaseClient(
+  url?: string,
+  publishableKey?: string
+): SupabaseClient | null {
+  if (!isSafeHttpsSupabaseUrl(url) || !isSafeBrowserPublishableKey(publishableKey)) {
+    return null;
+  }
+  const parsed = new URL(url!.trim());
+  const normalizedUrl = `${parsed.protocol}//${parsed.host}`;
+
+  if (!browserSupabaseClient || configuredProjectHost !== parsed.host) {
+    browserSupabaseClient = createClient(normalizedUrl, publishableKey!.trim(), {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      },
+    });
+    configuredProjectHost = parsed.host;
+  }
+
+  return browserSupabaseClient;
+}
+
+// Optional immediate initialization only if explicit public Vite build-time vars exist
+const buildTimeUrl = (import.meta as any).env?.VITE_SUPABASE_URL as string | undefined;
+const buildTimePublishableKey = (
+  (import.meta as any).env?.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  (import.meta as any).env?.VITE_SUPABASE_ANON_KEY
+) as string | undefined;
+
+export const supabase: SupabaseClient | null = initializeBrowserSupabaseClient(
+  buildTimeUrl,
+  buildTimePublishableKey
+);
+
+/**
+ * Returns the active browser Supabase client if initialized, or null when in
+ * Demonstration Mode / unconfigured state.
+ */
+export function getSupabaseClient(): SupabaseClient | null {
+  return browserSupabaseClient;
+}
+
+let hydrationPromise: Promise<SupabaseClient | null> | null = null;
+
+/**
+ * Hydrates the single shared browser Supabase client using the server's validated public
+ * connection config (never exposes secret keys, service-role keys, DB passwords, or Gemini API keys).
+ */
+export async function hydrateBrowserSupabaseClient(): Promise<SupabaseClient | null> {
+  if (browserSupabaseClient) return browserSupabaseClient;
+  if (hydrationPromise) return hydrationPromise;
+
+  hydrationPromise = (async () => {
+    try {
+      const response = await fetch('/api/v1/system/supabase-public-config');
+      if (!response.ok) return null;
+      const payload = await response.json();
+      if (!payload?.configured || !payload?.url || !payload?.publishableKey) {
+        return null;
+      }
+      return initializeBrowserSupabaseClient(payload.url, payload.publishableKey);
+    } catch {
+      return null;
+    } finally {
+      hydrationPromise = null;
+    }
+  })();
+
+  return hydrationPromise;
+}
 
 /**
  * Maps the 4 UI user perspectives to the database MembershipRole
@@ -34,7 +146,8 @@ export function mapPerspectiveToRole(perspective: UserPerspectiveRole): Membersh
 }
 
 /**
- * Generates an active, verifiable JWT session for the selected perspective & tenant
+ * Generates a Demonstration Mode prototype JWT session for the selected perspective & tenant.
+ * Clearly tagged as demonstration mode (not a live Supabase Auth token).
  */
 export function generateJwtSession(
   perspective: UserPerspectiveRole,
@@ -67,11 +180,11 @@ export function generateJwtSession(
 
   const user = userProfiles[perspective];
   const now = Math.floor(Date.now() / 1000);
-  const exp = now + 86400; // 24 hours validity
+  const exp = now + 86400;
 
   const claims = {
     sub: user.id,
-    aud: 'authenticated',
+    aud: 'demonstration',
     role: backendRole,
     user_perspective: perspective,
     org_id: tenantId,
@@ -79,13 +192,14 @@ export function generateJwtSession(
     name: user.fullName,
     iat: now,
     exp: exp,
-    iss: 'https://grimsky-readiness.supabase.co/auth/v1',
+    iss: configuredProjectHost
+      ? `https://${configuredProjectHost}/auth/v1`
+      : 'grimsky-readiness-demonstration-mode',
   };
 
-  // Base64URL-encoded simulated JWT
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '');
   const payload = btoa(JSON.stringify(claims)).replace(/=/g, '');
-  const signature = 'grimsky_signature_verified';
+  const signature = 'grimsky_demonstration_signature';
   const token = `${header}.${payload}.${signature}`;
 
   return {
@@ -103,7 +217,7 @@ export function generateJwtSession(
 }
 
 /**
- * Universal authenticated fetch helper that attaches active JWT session claims
+ * Universal authenticated fetch helper that attaches active session headers
  */
 export async function fetchWithAuth(
   url: string,
