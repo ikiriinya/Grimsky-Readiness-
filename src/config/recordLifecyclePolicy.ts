@@ -91,7 +91,7 @@ export const RECORD_LIFECYCLE_DEFINITIONS: Record<LifecycleEntityType, RecordLif
       { from: 'ASSESSED', to: 'ESCALATED', requiredPermission: 'controls.write', requiresApproval: false, requiresSeparationOfDuties: false, resultingWorkflowEvent: 'RISK_ESCALATED', guardNote: 'High/Critical risk escalated to governance oversight.' },
       { from: 'ASSESSED', to: 'ACCEPTED_APPROVED', requiredPermission: 'policies.approve', requiresApproval: true, requiresSeparationOfDuties: true, resultingWorkflowEvent: 'RISK_ACCEPTED', guardNote: 'Executive acceptance with mandatory expiry; never overrides binding statutory obligations.' },
       { from: 'TREATMENT_PLANNED', to: 'MITIGATING', requiredPermission: 'controls.write', requiresApproval: false, requiresSeparationOfDuties: false, guardNote: 'Remediation actions active.' },
-      { from: 'MITIGATING', to: 'MITIGATED_VERIFIED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Residual risk verified below tolerance.' },
+      { from: 'MITIGATING', to: 'MITIGATED_VERIFIED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Residual risk verified below tolerance.' },
       { from: 'MITIGATED_VERIFIED', to: 'CLOSED', requiredPermission: 'policies.approve', requiresApproval: false, requiresSeparationOfDuties: false, guardNote: 'Risk closed with evidence reference.' },
     ],
   },
@@ -113,9 +113,9 @@ export const RECORD_LIFECYCLE_DEFINITIONS: Record<LifecycleEntityType, RecordLif
     terminalStates: [],
     transitions: [
       { from: 'NOT_ASSESSED', to: 'SELF_ASSESSED', requiredPermission: 'controls.write', requiresApproval: false, requiresSeparationOfDuties: false, guardNote: 'Client indicator score recorded with evidence links.' },
-      { from: 'SELF_ASSESSED', to: 'ADVISOR_REVIEWED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Grimsky Advisor validates rubric alignment.' },
-      { from: 'ADVISOR_REVIEWED', to: 'VERIFIED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Verified observation ready for snapshot locking.' },
-      { from: 'NOT_ASSESSED', to: 'NOT_APPLICABLE_APPROVED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Requires approved ApplicabilityExclusion rationale.' },
+      { from: 'SELF_ASSESSED', to: 'ADVISOR_REVIEWED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Grimsky Advisor validates rubric alignment.' },
+      { from: 'ADVISOR_REVIEWED', to: 'VERIFIED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Verified observation ready for snapshot locking.' },
+      { from: 'NOT_ASSESSED', to: 'NOT_APPLICABLE_APPROVED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Requires approved ApplicabilityExclusion rationale.' },
     ],
   },
   ASSESSMENT: {
@@ -125,9 +125,9 @@ export const RECORD_LIFECYCLE_DEFINITIONS: Record<LifecycleEntityType, RecordLif
     transitions: [
       { from: 'DRAFT_SCOPING', to: 'ACTIVE', requiredPermission: 'controls.write', requiresApproval: false, requiresSeparationOfDuties: false, guardNote: 'Scope, framework versions, and period confirmed.' },
       { from: 'ACTIVE', to: 'SUBMITTED_FOR_VALIDATION', requiredPermission: 'controls.write', requiresApproval: false, requiresSeparationOfDuties: false, guardNote: 'Client completes self-assessment.' },
-      { from: 'SUBMITTED_FOR_VALIDATION', to: 'ADVISOR_VALIDATED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Independent Grimsky Advisor validation.' },
-      { from: 'ADVISOR_VALIDATED', to: 'APPROVED_LOCKED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, resultingWorkflowEvent: 'ASSESSMENT_APPROVED', guardNote: 'Creates immutable historical snapshot; cannot be silently overwritten.' },
-      { from: 'APPROVED_LOCKED', to: 'SUPERSEDED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: false, guardNote: 'New subsequent period assessment approved.' },
+      { from: 'SUBMITTED_FOR_VALIDATION', to: 'ADVISOR_VALIDATED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Independent Grimsky Advisor validation.' },
+      { from: 'ADVISOR_VALIDATED', to: 'APPROVED_LOCKED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, resultingWorkflowEvent: 'ASSESSMENT_APPROVED', guardNote: 'Creates immutable historical snapshot; cannot be silently overwritten.' },
+      { from: 'APPROVED_LOCKED', to: 'SUPERSEDED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: false, guardNote: 'New subsequent period assessment approved.' },
       { from: 'SUPERSEDED', to: 'ARCHIVED', requiredPermission: 'organization.update', requiresApproval: false, requiresSeparationOfDuties: false, guardNote: 'Preserved for historical trend comparison.' },
     ],
   },
@@ -137,8 +137,8 @@ export const RECORD_LIFECYCLE_DEFINITIONS: Record<LifecycleEntityType, RecordLif
     terminalStates: ['SNAPSHOT_LOCKED'],
     transitions: [
       { from: 'CALCULATED_DRAFT', to: 'GATES_BLOCKED', requiredPermission: 'controls.read', requiresApproval: false, requiresSeparationOfDuties: false, resultingWorkflowEvent: 'READINESS_GATE_FAILED', guardNote: 'Non-compensatory readiness gate failed.' },
-      { from: 'CALCULATED_DRAFT', to: 'VALIDATED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'All mandatory gates passed and reviewed.' },
-      { from: 'VALIDATED', to: 'SNAPSHOT_LOCKED', requiredPermission: 'assessment.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Frozen with methodology version and deterministic hash.' },
+      { from: 'CALCULATED_DRAFT', to: 'VALIDATED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'All mandatory gates passed and reviewed.' },
+      { from: 'VALIDATED', to: 'SNAPSHOT_LOCKED', requiredPermission: 'assessments.validate', requiresApproval: true, requiresSeparationOfDuties: true, guardNote: 'Frozen with methodology version and deterministic hash.' },
     ],
   },
   AUDIT_ENGAGEMENT: {

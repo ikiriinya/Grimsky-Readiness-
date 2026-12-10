@@ -142,6 +142,14 @@ export interface LandingDestination {
   reason: string;
 }
 
+export type InvitationDeliveryStatus =
+  | 'PENDING_DISPATCH'
+  | 'SENT_VIA_SUPABASE_AUTH'
+  | 'EXISTING_USER_MANUAL_NOTIFICATION_REQUIRED'
+  | 'DELIVERY_FAILED'
+  | 'QUEUED_PENDING_ADMIN_KEY'
+  | 'DEMO_SIMULATED_ONLY';
+
 export interface UserInvitationRecord {
   id: string;
   targetEmail: string;
@@ -155,6 +163,10 @@ export interface UserInvitationRecord {
   scopedEngagementTitle?: string | null;
   allowedFrameworks?: string[];
   status: InvitationStatus;
+  deliveryStatus?: InvitationDeliveryStatus;
+  deliveryAttempts?: number;
+  lastDispatchedAt?: string | null;
+  lastDeliveryError?: string | null;
   createdAt: string;
   expiresAt: string;
   acceptedAt?: string | null;

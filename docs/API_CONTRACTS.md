@@ -1,94 +1,108 @@
 # Grimsky Readiness — Backend API Contracts
 
 **Sole Founder & Lead Architect:** Caroline Ikiriinya  
-**Server Entrypoint:** `server.ts` (Express 5 on Port `3000`)  
+**Server Entrypoint:** `server.ts` (Express on Port `3000`)  
 **Route Modules:** `server.ts`, `src/services/iamRoutes.ts`, `src/services/platformCoreRoutes.ts`, `src/services/externalAssuranceRoutes.ts`  
-**Auth Middleware:** `src/middleware/authMiddleware.ts` (Rejects unauthenticated calls & forged client headers with `HTTP 401`)
+**Auth Middleware:** `src/middleware/authMiddleware.ts` (Verifies Supabase Auth Bearer JWTs, fails closed on DB lookup errors with `503`, enforces explicit opt-in demo mode `NODE_ENV !== 'production' && ALLOW_DEMO_MODE === 'true'`)
 
 ---
 
-## 1. Public & Diagnostic Endpoints (Zero Confidential Exposure)
+## 1. Live vs. Isolated Demonstration Persistence Contract
+
+- **`LIVE_SUPABASE` Sessions:** NEVER fall back silently to in-memory demonstration fixtures.
+  - Endpoints backed by live Supabase repositories (`GET /api/v1/organizations`, `/api/v1/iam/*`, `POST /api/v1/auth/request-access`) query PostgreSQL via `req.userSupabaseClient` (RLS-enforced) and return `HTTP 503 DATABASE_NOT_INITIALIZED` when required migrations have not been executed yet.
+  - Operational endpoints whose live Supabase repositories are pending database initialization return `HTTP 503 DATABASE_NOT_INITIALIZED` or `REPOSITORY_NOT_CONFIGURED` with explicit `requiredMigrations[]`.
+- **`ISOLATED_DEMO` Sessions:** Only permitted when `NODE_ENV !== 'production' && ALLOW_DEMO_MODE === 'true'` AND header `x-grimsky-demo-mode: true` is sent with a demo org ID inside `DEMO_FIXTURE_ORG_IDS`. Demo sessions have `req.userSupabaseClient = null` and NEVER invoke Supabase Auth Admin APIs.
+
+---
+
+## 2. Public & Diagnostic Endpoints (Zero Confidential Exposure)
 
 | Method | Path | Auth | Purpose & Security Boundary |
 |---|---|---|---|
-| `GET` | `/api/health` | Public | Liveness probe (`status: ok`, `adapterMode`). |
-| `GET` | `/api/v1/runtime-config` | Public | Safely exposes ONLY `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` to SPA. Never exposes service-role keys, DB URLs, or `GEMINI_API_KEY`. |
-| `GET` | `/api/v1/diagnostics/supabase` | Authenticated (`PLATFORM_ADMIN` / Session) | Live 6-stage connectivity check (Config, API Reachable, Schema Initialized, Auth Configured, Storage Operational, Tenant Security). Honestly reports uninitialized DB state. |
+| `GET` | `/api/health` | Public | Liveness probe (`status: UP`, `supabaseConfigPresent`, `projectHost`). |
+| `GET` | `/api/v1/gram/methodology` | Public | Returns public GRAM v2.1 dimension weights and methodology metadata. |
+| `GET` | `/api/v1/system/supabase-public-config` | Public | Exposes ONLY validated `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` / anon JWT to SPA. Never exposes service-role keys, DB passwords, or `GEMINI_API_KEY`. |
+| `POST` | `/api/v1/auth/request-access` | Public (Zod validated) | Submits prospective client onboarding request (`autoProvisioned: false`). Persists to `public.access_requests` in live mode (`503 DATABASE_NOT_INITIALIZED` if Migration `001b` missing); uses isolated demo store only in opt-in demo mode. |
+| `GET` / `POST` | `/api/v1/admin/supabase/status`, `/api/v1/admin/supabase/diagnostics` | Authenticated (`PLATFORM_ADMIN` / `OWNER`) | Live 6-stage Supabase connectivity & 78-table schema diagnostic probe. |
 
 ---
 
-## 2. Authentication & Identity Management Endpoints (`/api/v1/iam/*`)
+## 3. Authentication & Identity Management Endpoints (`src/services/iamRoutes.ts`)
 
-| Method | Path | Auth & RBAC | Purpose |
+| Method | Path | Auth & RBAC | Persistence & Behavior |
 |---|---|---|---|
-| `GET` | `/api/v1/iam/me` | Bearer JWT | Resolves verified user profile, memberships, active org, administrative tier, and MFA AAL2 status. |
-| `GET` | `/api/v1/iam/invitations` | Bearer + Org Admin / Global Admin | Lists scoped organization invitations. |
-| `POST` | `/api/v1/iam/invitations` | Bearer + Org Admin / Global Admin | Creates cryptographically tokenized invitation (`201`). |
-| `POST` | `/api/v1/iam/invitations/accept` | Bearer JWT | Validates token, binds membership, prevents duplicate membership. |
-| `GET` / `POST` | `/api/v1/iam/access-requests` | Bearer JWT | Submits or reviews organization access requests. |
-| `GET` | `/api/v1/iam/security-events` | Bearer + Admin | Lists append-only authentication & security events. |
+| `GET` | `/api/v1/session` | Authenticated | Returns verified session context (`authMode`, `schemaInitialized`, `activeUser`, `jwtClaims`) with zero fallback to demo orgs in live mode. |
+| `GET` | `/api/v1/auth/context` | Authenticated | Returns server-verified `VerifiedGrimskyAuthContext` (including DB-loaded `permissions` & `authorizedOrganizationIds`). |
+| `GET` | `/api/v1/iam/overview` | `membership.manage` + MFA AAL2 | `SupabaseIamRepository` in live mode (`user_profiles`, `organization_memberships`, `user_invitations`, `advisor_assignments`, `access_requests`, `auth_security_events`); `DemoIamRepository` in demo mode. |
+| `POST` | `/api/v1/iam/invitations` | `invitation.manage` + MFA AAL2 | Persists to `public.user_invitations` FIRST before any Supabase Admin email call; returns honest `emailDispatchStatus` (`SENT_VIA_SUPABASE_AUTH`, `EXISTING_USER_MANUAL_NOTIFICATION_REQUIRED`, `DELIVERY_FAILED`, `QUEUED_PENDING_ADMIN_KEY`, or `DEMO_SIMULATED_ONLY`). |
+| `POST` | `/api/v1/iam/invitations/:id/resend` | `invitation.manage` + MFA AAL2 | Extends expiration, increments `delivery_attempts`, retries delivery, updates `delivery_status` & `last_delivery_error`. |
+| `POST` | `/api/v1/iam/invitations/:id/revoke` | `invitation.manage` + MFA AAL2 | Revokes pending invitation (`status = 'REVOKED'`, `revoked_at`). |
+| `POST` | `/api/v1/iam/memberships/:id/role` | `membership.manage` + MFA AAL2 | Updates membership role (`OWNER` & Last-Owner protection enforced). |
+| `POST` | `/api/v1/iam/users/:id/status` | `membership.manage` + MFA AAL2 | Updates `account_status` (`ACTIVE` / `SUSPENDED` / `DEACTIVATED`). |
+| `GET` | `/api/v1/iam/security-events` | `audit_logs.read` + MFA AAL2 | Reads append-only `auth_security_events`. |
 
 ---
 
-## 3. Operational GRC Endpoints (`/api/v1/*`)
+## 4. Operational GRC Endpoints (`server.ts`)
 
-All operational endpoints require verified Bearer JWT (`401` otherwise) and enforce strict `organizationId` scoping:
-- `GET / POST / PATCH /api/v1/organizations` (Commercial columns blocked for Client Admins)
-- `GET / POST / PATCH /api/v1/controls` (Denied write for `INTERNAL_AUDITOR` & `EXTERNAL_AUDITOR`)
-- `GET / POST /api/v1/evidence` (Uploads default to `UPLOADED_UNVERIFIED`; `evidenceLockerMiddleware.ts`)
-- `GET / POST / PATCH /api/v1/risks`
-- `GET /api/v1/audit-logs` (Read-only append-only ledger)
-- `POST /api/v1/ai/risk-summary` (Server-side `GEMINI_API_KEY` proxy with `aiGovernanceService.ts` prompt-injection & PII redaction; advisory-only)
-
----
-
-## 4. Platform Core & Enterprise Architecture Endpoints (`/api/v1/platform/*`)
-
-All routes registered in `src/services/platformCoreRoutes.ts` behind `requireAuthenticatedSession` + Zod request validation:
-
-| Method | Path | RBAC / Guards | Purpose |
+| Method | Path | Live Mode Behavior (`LIVE_SUPABASE`) | Demo Mode Behavior (`ISOLATED_DEMO`) |
 |---|---|---|---|
-| `GET` | `/api/v1/platform/admin-boundaries` | Authenticated | Returns 3-tier + External Assurance boundary matrix and active environment policy. |
-| `GET` | `/api/v1/platform/global-knowledge` | Authenticated | Returns versioned Global Knowledge snapshot (frameworks, obligations, controls, jurisdictions, templates). |
-| `GET` / `POST` | `/api/v1/platform/workflows` | Authenticated | Lists org-scoped workflow tasks or dispatches idempotent workflow events (`idempotencyKey`). |
-| `GET` / `POST` | `/api/v1/platform/approvals` | Authenticated | 9-state approval queue; `POST .../decide` enforces `403 SEPARATION_OF_DUTIES_VIOLATION` & `409 OPTIMISTIC_CONCURRENCY_CONFLICT`. |
-| `GET` / `POST` | `/api/v1/platform/snapshots` | Authenticated | Lists or creates frozen immutable historical assessment snapshots. |
-| `GET` | `/api/v1/platform/documents` | Authenticated + Confidential Doc Policy | Denies `GRIMSKY_GLOBAL_ADMIN` without advisor assignment or break-glass ticket (`403`). |
-| `GET` | `/api/v1/platform/data-governance` | Authenticated | Returns actual (`us-west-2`) vs requested residency, retention, legal hold, and non-deletion cancellation policy. |
-| `GET` | `/api/v1/platform/master-data` | Authenticated | Returns all 18 MDM domain descriptors, Global vs Tenant separation, and 5 commercial modules. |
-| `GET` | `/api/v1/platform/lifecycles` | Authenticated | Returns 15 controlled record lifecycles & 20 organizational lifecycle operations. |
-| `POST` | `/api/v1/platform/lifecycles/validate-transition` | Authenticated (Zod validated) | Validates controlled status transition (`409 ARBITRARY_STATUS_TRANSITION_BLOCKED`, `403` SoD/Permission). |
-| `GET` | `/api/v1/platform/enterprise-config` | Authenticated | Returns all 13 enterprise configuration domains & security-sensitive change history. |
-| `GET` | `/api/v1/platform/assessment-scopes` | Authenticated | Lists multi-scope GRAM assessments for active org with shared-control deduplication stats. |
-| `POST` | `/api/v1/platform/assessment-scopes/aggregate` | Authenticated (Zod validated) | Aggregates compatible scopes; returns `400` on `NONE` method and `409` on incompatible methodology versions. |
-| `GET` | `/api/v1/platform/reports/catalog` | Authenticated | Lists all 14 standardized shared report templates. |
-| `POST` | `/api/v1/platform/reports/generate` | Authenticated + Tier Gate (Zod validated) | Generates attributed, methodology-stamped report with confidential workpapers automatically excluded (`403` on unauthorized tier). |
-| `GET` | `/api/v1/platform/integrations/contracts` | Authenticated | Lists all 9 vault-only external integration contracts (honestly reports `NOT_CONFIGURED_CONTRACT_ONLY`). |
+| `GET` | `/api/v1/organizations` | Queries `public.organizations` via `SupabaseOrganizationRepository` under RLS (`503 DATABASE_NOT_INITIALIZED` if Migration `001` missing) | Returns scoped `DemoOrganizationRepository` fixtures |
+| `GET` / `PATCH` | `/api/v1/controls`, `/api/v1/controls/:id` | `503 DATABASE_NOT_INITIALIZED` / `REPOSITORY_NOT_CONFIGURED` (Migration `003`) | In-memory fixture controls |
+| `GET` / `POST` | `/api/v1/evidence`, `/api/v1/evidence/upload` | `503` (Migration `004`) | In-memory fixture evidence (uploads start `PENDING_REVIEW`) |
+| `GET` / `POST` | `/api/v1/telemetry`, `/api/v1/telemetry/sync` | `503` (Migration `006`) | In-memory fixture telemetry |
+| `GET` | `/api/v1/risks` | `503` (Migration `005`) | In-memory fixture risks |
+| `GET` | `/api/v1/audit-logs` | `503` (Migration `006`) | In-memory fixture logs (`403` for `AUDITOR`) |
+| `GET` / `POST` | `/api/v1/auditor-tokens`, `/api/v1/auditor-share*` | `503` (Migration `001c`) | Demo share token gateway |
+| `POST` | `/api/v1/billing/plan` | `503` (Migration `001` commercial admin) | Demo billing plan update (`PLATFORM_ADMIN`/`OWNER`) |
+| `POST` | `/api/v1/compliance/risk-summary` | Authenticated + authorized `organizationId` required (`403` for `AUDITOR` or missing org); server-side `GEMINI_API_KEY` with `safeAiGovernanceService` | Advisory summary (scoped to demo org) |
 
 ---
 
-## 5. Independent External Assurance Endpoints (`/api/v1/external-assurance/*`)
+## 5. Platform Core Endpoints (`src/services/platformCoreRoutes.ts` — `/api/v1/platform/*`)
 
-Registered in `src/services/externalAssuranceRoutes.ts` behind verified Bearer auth + engagement authorization guard:
-- `GET /api/v1/external-assurance/audit-firms`
-- `GET / POST /api/v1/external-assurance/engagements`
-- `POST /api/v1/external-assurance/engagements/:id/revoke` (Client Admin / Global Admin — immediately causes `403 ENGAGEMENT_REVOKED` for auditors)
-- `GET /api/v1/external-assurance/engagements/:id/evidence` (`403 ENGAGEMENT_AUTHORIZATION_REQUIRED` for unassigned firm colleagues)
-- `GET / POST /api/v1/external-assurance/engagements/:id/pbc`
-- `GET / POST /api/v1/external-assurance/engagements/:id/workpapers` (**STRICT `403` for Client Admin, Advisor, and Global Admin; authorized engagement auditors ONLY**)
-- `GET / POST / PATCH /api/v1/external-assurance/engagements/:id/findings` (Authoring/revising restricted strictly to authorized external auditors; `originalFindingText` immutable)
-- `POST /api/v1/external-assurance/findings/:findingId/management-response` (Client management response channel)
+- **Static Reference Catalogs (Authenticated Read):** `GET /admin-boundaries`, `GET /knowledge`, `GET /business-rules`, `GET /commercial`, `GET /master-data`, `GET /enterprise-config`, `GET /reports/catalog`, `GET /integrations/contracts`, `POST /lifecycles/validate-transition`.
+- **Tenant-Scoped Operational Endpoints (`503 DATABASE_NOT_INITIALIZED` / `REPOSITORY_NOT_CONFIGURED` in `LIVE_SUPABASE`; isolated in-memory in `ISOLATED_DEMO`):**
+  - `POST /knowledge/obligations/:id/amend` (`002`)
+  - `GET /workflows`, `POST /workflows/events` (`006`)
+  - `GET /approvals`, `POST /approvals`, `POST /approvals/:id/decide` (`004`)
+  - `GET /snapshots`, `POST /snapshots` (`003`)
+  - `GET /notifications`, `POST /notifications/:id/read` (`006`)
+  - `GET /documents`, `POST /documents/:id/verify` (`004`)
+  - `GET /data-governance`, `PATCH /data-governance` (`006`)
+  - `GET /audit-events` (`006`)
+  - `GET /lifecycles` (`001`)
+  - `GET /assessment-scopes`, `POST /assessment-scopes/aggregate` (`003`)
+  - `POST /reports/generate` (`003`, `005`)
 
 ---
 
-## 6. Standardized Error Envelope
+## 6. Independent External Assurance Endpoints (`src/services/externalAssuranceRoutes.ts` — `/api/v1/external-assurance/*`)
+
+All endpoints enforce `requireAuthenticated` AND return `HTTP 503 DATABASE_NOT_INITIALIZED` / `REPOSITORY_NOT_CONFIGURED` (Migration `001c`) in `LIVE_SUPABASE` mode until live `001c` repositories are active:
+- `GET / POST /firms`
+- `GET / POST /engagements`, `POST /engagements/:engagementId/revoke`
+- `GET /engagements/:engagementId/evidence`, `POST /engagements/:engagementId/evidence/grant`
+- `GET / POST /engagements/:engagementId/evidence-requests`
+- `GET / POST /engagements/:engagementId/control-tests`
+- `GET / POST /engagements/:engagementId/findings`, `PATCH /findings/:findingId/verify`, `POST /findings/:findingId/management-response`
+- `GET / POST /engagements/:engagementId/workpapers` (**STRICT `403` for Client, Advisor, and Global Admin**)
+- `GET / POST /engagements/:engagementId/reports`, `GET /engagements/:engagementId/access-logs`
+
+---
+
+## 7. Standardized Non-Fallback 503 Error Envelope
 
 ```json
 {
-  "error": {
-    "code": "SEPARATION_OF_DUTIES_VIOLATION",
-    "message": "Submitter cannot self-approve this record.",
-    "status": 403
-  }
+  "success": false,
+  "code": "DATABASE_NOT_INITIALIZED",
+  "error": "Database Schema Not Initialized",
+  "domain": "organization_controls",
+  "requiredMigrations": [
+    "20261209060000_003_assessments_controls_and_readiness_engine.sql"
+  ],
+  "persistenceMode": "LIVE_SUPABASE_NON_FALLBACK"
 }
 ```

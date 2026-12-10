@@ -8,9 +8,18 @@
 //   Policies, Training, Governance Domains, Vendors, Evidence, Trust Disclosures)
 // - Centralized Event Handling & Cross-Module Reassessment Workflows
 // - Unified Deduplicated Action Center & Organizational Activity Timeline
+//
+// Live vs. Demonstration Data Boundary:
+// - Seeded scenarios (`buildDemonstrationScenarios`, `greModuleSeedData`) are
+//   ISOLATED DEMONSTRATION FIXTURES used strictly when `authMode === 'ISOLATED_DEMO'`.
+// - In `LIVE_SUPABASE` mode, demonstration readiness scores are NEVER presented
+//   as live organizational assessments; until Migrations 003–005 are applied and
+//   loaded via `SupabaseAssessmentAssemblyRepository`, GRE evaluates an honest
+//   unassessed record (`Insufficient assessment data`) with empty live collections.
 // ==============================================================================
 
 import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import { useAuthSession } from './AuthSessionContext';
 import {
   GramAssessmentRecord,
   GramDimensionId,
@@ -70,7 +79,62 @@ import {
   INITIAL_EVIDENCE_REQUESTS,
 } from '../data/greModuleSeedData';
 
+export type GreDataSourceMode =
+  | 'ISOLATED_DEMO_FIXTURE'
+  | 'LIVE_DB_PENDING_INITIALIZATION'
+  | 'LIVE_SUPABASE';
+
+export function buildEmptyLiveAssessment(
+  orgId: string,
+  orgName: string,
+  orgSlug: string
+): GramAssessmentRecord {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    assessmentId: `live-pending-${orgId || 'unassigned'}`,
+    scenarioKey: 'LIVE_DB_PENDING_INITIALIZATION',
+    scenarioLabel: 'Live Assessment Pending Database Initialization',
+    scenarioDescription:
+      'Live Supabase session active. Demonstration scenarios are disabled in live mode; apply Migrations 003–005 and create a live assessment instance to compute organizational readiness.',
+    isDemonstrationData: false,
+    organizationId: orgId || 'unassigned',
+    organizationName: orgName || 'Live Organization (Pending Database Initialization)',
+    organizationSlug: orgSlug || 'live-pending',
+    industry: 'Enterprise',
+    jurisdictions: [],
+    activeFrameworks: [],
+    assessmentPeriod: new Date().getFullYear().toString(),
+    lastAssessmentDate: today,
+    methodologyVersion: DEFAULT_METHODOLOGY_CONFIG.version,
+    targetProfile: {
+      CONTROL_IMPLEMENTATION: 85,
+      EVIDENCE_ASSURANCE: 85,
+      OPERATIONAL_EFFECTIVENESS: 85,
+      RISK_MANAGEMENT: 80,
+      INSTITUTIONAL_MATURITY: 80,
+      REGULATORY_COVERAGE: 90,
+    },
+    indicators: [],
+    risks: [],
+    readinessGates: [],
+    historicalSnapshots: [],
+    riskIdentificationAdequacyScore: 0,
+    riskIdentificationNotes: 'No live risk register records loaded yet.',
+    advisorSignOff: {
+      approvedRecommendation: 'Assessment incomplete',
+      advisorName: 'Pending Assignment',
+      executiveObservations:
+        'Live organizational assessment data has not been initialized in Supabase PostgreSQL yet.',
+      isFinalized: false,
+    },
+  };
+}
+
 interface GramAssessmentContextType {
+  // Data Source Honesty Indicator (prevents demo fixture scores from masquerading as live data)
+  dataSourceMode: GreDataSourceMode;
+  isDemoFixtureData: boolean;
+
   // Core GRAM Assessment & Scoring Engine State
   scenarios: Record<string, GramAssessmentRecord>;
   activeScenarioKey: string;
@@ -220,6 +284,14 @@ interface GramAssessmentContextType {
 const GramAssessmentContext = createContext<GramAssessmentContextType | undefined>(undefined);
 
 export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { authMode, schemaInitialized, currentOrg } = useAuthSession();
+  const isDemoMode = authMode === 'ISOLATED_DEMO';
+  const dataSourceMode: GreDataSourceMode = isDemoMode
+    ? 'ISOLATED_DEMO_FIXTURE'
+    : schemaInitialized
+    ? 'LIVE_SUPABASE'
+    : 'LIVE_DB_PENDING_INITIALIZATION';
+
   const [scenarios, setScenarios] = useState<Record<string, GramAssessmentRecord>>(() =>
     buildDemonstrationScenarios()
   );
@@ -232,7 +304,7 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
     INITIAL_METHODOLOGY_CHANGELOG
   );
 
-  // Shared Organizational Infrastructure State
+  // Shared Organizational Infrastructure State (Isolated Demo Fixtures; empty in LIVE_SUPABASE mode until DB populated)
   const [policies, setPolicies] = useState<PolicyRecord[]>(INITIAL_POLICIES);
   const [committees] = useState<GovernanceCommittee[]>(INITIAL_COMMITTEES);
   const [trainingRequirements] = useState<TrainingRequirement[]>(INITIAL_TRAINING_REQUIREMENTS);
@@ -249,7 +321,14 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
   const [events, setEvents] = useState<PlatformEventRecord[]>(INITIAL_EVENTS);
   const [unifiedActions, setUnifiedActions] = useState<UnifiedRemediationAction[]>(INITIAL_UNIFIED_ACTIONS);
 
-  const activeAssessment = scenarios[activeScenarioKey] || scenarios.CRITICAL_FAILURE;
+  const liveEmptyAssessment = useMemo(
+    () => buildEmptyLiveAssessment(currentOrg.id, currentOrg.name, currentOrg.slug),
+    [currentOrg.id, currentOrg.name, currentOrg.slug]
+  );
+
+  const activeAssessment = isDemoMode
+    ? scenarios[activeScenarioKey] || scenarios.CRITICAL_FAILURE
+    : liveEmptyAssessment;
 
   const updateActiveAssessment = useCallback(
     (updater: (prev: GramAssessmentRecord) => GramAssessmentRecord) => {
@@ -1722,6 +1801,11 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
 
   const reinitializeForOrganization = useCallback(
     (orgId: string, orgName: string, orgSlug: string) => {
+      if (!isDemoMode) {
+        // In LIVE_SUPABASE mode, never inject demonstration scenario scores into a live workspace
+        setActiveScope('ENTERPRISE');
+        return;
+      }
       const fresh = buildDemonstrationScenarios();
       const orgScopedScenarios: Record<string, GramAssessmentRecord> = {};
       Object.entries(fresh).forEach(([key, rec]) => {
@@ -1745,7 +1829,7 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
       setEvents(INITIAL_EVENTS);
       setUnifiedActions(INITIAL_UNIFIED_ACTIONS);
     },
-    []
+    [isDemoMode]
   );
 
   const evaluation = useMemo(
@@ -1761,8 +1845,10 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
   return (
     <GramAssessmentContext.Provider
       value={{
-        scenarios,
-        activeScenarioKey,
+        dataSourceMode,
+        isDemoFixtureData: isDemoMode,
+        scenarios: isDemoMode ? scenarios : { LIVE_PENDING: liveEmptyAssessment },
+        activeScenarioKey: isDemoMode ? activeScenarioKey : 'LIVE_PENDING',
         switchScenario,
         activeAssessment,
         activeScope,
@@ -1771,19 +1857,19 @@ export const GramAssessmentProvider: React.FC<{ children: React.ReactNode }> = (
         methodologyChangeLog,
         evaluation,
         enterpriseEvaluation,
-        policies,
-        committees,
-        trainingRequirements,
-        governanceDomains,
-        vendors,
-        obligations,
-        trustDisclosures,
-        certifications,
-        infoRequests,
-        evidenceRequests,
-        observations,
-        events,
-        unifiedActions,
+        policies: isDemoMode ? policies : [],
+        committees: isDemoMode ? committees : [],
+        trainingRequirements: isDemoMode ? trainingRequirements : [],
+        governanceDomains: isDemoMode ? governanceDomains : [],
+        vendors: isDemoMode ? vendors : [],
+        obligations: isDemoMode ? obligations : [],
+        trustDisclosures: isDemoMode ? trustDisclosures : [],
+        certifications: isDemoMode ? certifications : [],
+        infoRequests: isDemoMode ? infoRequests : [],
+        evidenceRequests: isDemoMode ? evidenceRequests : [],
+        observations: isDemoMode ? observations : [],
+        events: isDemoMode ? events : [],
+        unifiedActions: isDemoMode ? unifiedActions : [],
         updateClientSelfAssessment,
         advisorAdjustIndicator,
         updateIndicatorCriticality,

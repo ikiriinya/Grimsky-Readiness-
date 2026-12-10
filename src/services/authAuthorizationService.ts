@@ -266,6 +266,32 @@ export async function resolveUserAuthorizationPipeline(
       : Promise.resolve({ data: [], error: null }),
   ]);
 
+  // Fail closed on unexpected database authorization errors (never silently ignore DB failures)
+  if (membershipsRes.error) {
+    if (isMissingRelationError(membershipsRes.error)) {
+      return {
+        lifecycleStatus: 'MIGRATION_001_REQUIRED',
+        schemaInitialized: false,
+        schemaMessage:
+          'Migration 001 table public.organization_memberships is missing in this Supabase database.',
+        userProfile,
+        workspaces: [],
+        mfaState: {
+          required: false,
+          enrolled: verifiedFactorsCount > 0,
+          currentLevel,
+          nextLevel,
+          verifiedFactorsCount,
+        },
+        recommendedLanding: null,
+      };
+    }
+    throw new Error(`Unable to verify organization memberships: ${membershipsRes.error.message}`);
+  }
+  if (advisorRes.error && !isMissingRelationError(advisorRes.error)) {
+    throw new Error(`Unable to verify advisor assignments: ${advisorRes.error.message}`);
+  }
+
   const memberships = Array.isArray(membershipsRes.data) ? membershipsRes.data : [];
   const advisorAssignments = Array.isArray(advisorRes.data) ? advisorRes.data : [];
 
@@ -299,6 +325,13 @@ export async function resolveUserAuthorizationPipeline(
       : Promise.resolve({ data: [], error: null }),
   ]);
 
+  if (rolePermsRes.error && !isMissingRelationError(rolePermsRes.error)) {
+    throw new Error(`Unable to verify role permissions: ${rolePermsRes.error.message}`);
+  }
+  if (entitlementsRes.error && !isMissingRelationError(entitlementsRes.error)) {
+    throw new Error(`Unable to verify module entitlements: ${entitlementsRes.error.message}`);
+  }
+
   const permsByRoleId = new Map<string, string[]>();
   (rolePermsRes.data || []).forEach((rp: any) => {
     const code = rp.permissions?.code;
@@ -320,17 +353,23 @@ export async function resolveUserAuthorizationPipeline(
   let sawSuspendedOrArchivedTenant = false;
 
   // Build authorized workspaces from active memberships (internal + engagement-scoped auditors)
+  const now = new Date();
   for (const m of memberships as any[]) {
     const org = m.organizations;
     const tenant = org?.tenants;
     const client = org?.clients;
     if (!org || !tenant) continue;
 
+    // Enforce access_expires_at across ALL roles (aligned with SQL Migration 001c)
+    if (m.access_expires_at && new Date(m.access_expires_at) <= now) {
+      continue;
+    }
+
     const role = m.role as CanonicalMembershipRole;
     const tenantStatus = tenant.status as TenantLifecycleStatus;
 
-    // Step 6b: Enforce tenant/org lifecycle rules strictly
-    if (tenantStatus === 'ARCHIVED') {
+    // Step 6b: Enforce tenant/client/org lifecycle rules strictly
+    if (tenantStatus === 'ARCHIVED' || client?.status === 'OFFBOARDED') {
       sawSuspendedOrArchivedTenant = true;
       continue;
     }
@@ -348,7 +387,7 @@ export async function resolveUserAuthorizationPipeline(
       if (
         !m.scoped_engagement_id ||
         !m.access_expires_at ||
-        new Date(m.access_expires_at) <= new Date() ||
+        new Date(m.access_expires_at) <= now ||
         m.approved_evidence_only !== true
       ) {
         continue;
@@ -422,7 +461,7 @@ export async function resolveUserAuthorizationPipeline(
     const client = org?.clients;
     if (!org || !tenant) continue;
     if (tenant.status !== 'ACTIVE' && tenant.status !== 'TRIAL') continue;
-    if (org.is_active === false) continue;
+    if (org.is_active === false || client?.status === 'OFFBOARDED') continue;
 
     encounteredRoles.push('ADVISOR');
     const entitlements = entitlementsByOrgId.get(org.id) || [

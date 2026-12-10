@@ -48,6 +48,13 @@ import {
   INITIAL_RISKS,
   INITIAL_AUDIT_LOGS,
 } from './src/data/complianceData';
+import {
+  DemoOrganizationRepository,
+  LivePersistenceUnavailableError,
+  SupabaseOrganizationRepository,
+  guardLiveSupabaseNotConfigured,
+} from './src/repositories/repositoryContracts';
+import { isDemoModeEnabled } from './src/middleware/authMiddleware';
 
 async function startServer() {
   const app = express();
@@ -77,14 +84,16 @@ async function startServer() {
   // Mount Independent External Assurance & Auditor Portal Services
   app.use('/api/v1/external-assurance', createExternalAssuranceRouter());
 
-  // Helper: Extract verified auth context (never trusts forged client role headers on live requests)
+  const demoOrgRepo = new DemoOrganizationRepository(serverOrganizations);
+
+  // Helper: Extract verified auth context (NEVER falls back to demo orgs in live mode)
   const getVerifiedAuth = (req: GrimskyAuthenticatedRequest) => {
     const auth = req.grimskyAuth;
     if (!auth || !auth.authenticated) {
       return {
         authenticated: false,
         authMode: 'LIVE_SUPABASE' as const,
-        orgId: serverOrganizations[0].id,
+        orgId: '',
         role: 'VIEWER' as const,
         perspective: 'STAFF' as const,
         isPlatformAdmin: false,
@@ -95,7 +104,7 @@ async function startServer() {
     return {
       authenticated: true,
       authMode: auth.authMode,
-      orgId: auth.organizationId || serverOrganizations[0].id,
+      orgId: auth.organizationId || '',
       role: auth.legacyRole,
       perspective: auth.perspective,
       isPlatformAdmin: auth.isPlatformAdmin,
@@ -116,12 +125,15 @@ async function startServer() {
         message: 'Sign in with a valid Grimsky Readiness session.',
       });
     }
-    const org =
-      serverOrganizations.find((o) => o.id === auth.organizationId) || serverOrganizations[0];
+    const demoOrg =
+      auth.authMode === 'ISOLATED_DEMO'
+        ? serverOrganizations.find((o) => o.id === auth.organizationId) || serverOrganizations[0]
+        : null;
 
     return res.json({
       success: true,
       authMode: auth.authMode,
+      schemaInitialized: auth.schemaInitialized,
       activeUser: {
         id: auth.userProfileId || auth.authUserId,
         authUserId: auth.authUserId,
@@ -132,14 +144,16 @@ async function startServer() {
         effectiveRole: auth.effectiveRole,
         isPlatformAdmin: auth.isPlatformAdmin,
         aal: auth.aal,
-        tenantId: org.id,
-        tenantName: org.name,
+        tenantId: demoOrg ? demoOrg.id : auth.organizationId,
+        tenantName: demoOrg
+          ? demoOrg.name
+          : auth.organizationId || 'Unassigned (Pending Authorization / Migration 001)',
       },
       jwtClaims: {
         sub: auth.authUserId,
         role: auth.effectiveRole,
         user_perspective: auth.perspective,
-        org_id: org.id,
+        org_id: demoOrg ? demoOrg.id : auth.organizationId,
         aal: auth.aal,
         aud: auth.authMode === 'LIVE_SUPABASE' ? 'authenticated' : 'demonstration',
       },
@@ -147,25 +161,66 @@ async function startServer() {
   });
 
   // ============================================================================
-  // ORGANIZATIONS ROUTES (AUTHENTICATED & SCOPED TO AUTHORIZED WORKSPACES)
+  // ORGANIZATIONS ROUTES (AUTHORITATIVE SUPABASE REPO IN LIVE MODE; DEMO FIXTURES IN DEMO MODE)
   // ============================================================================
-  app.get('/api/v1/organizations', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+  app.get('/api/v1/organizations', requireAuthenticated, async (req: GrimskyAuthenticatedRequest, res: Response) => {
     const auth = req.grimskyAuth!;
-    const allowedOrgs = auth.isPlatformAdmin
-      ? serverOrganizations
-      : serverOrganizations.filter(
-          (o) => auth.authorizedOrganizationIds.includes(o.id) || o.id === auth.organizationId
-        );
-    return res.json({
-      success: true,
-      organizations: allowedOrgs,
-    });
+    try {
+      if (auth.authMode === 'ISOLATED_DEMO') {
+        const allowedOrgs = await demoOrgRepo.listAuthorizedOrganizations(auth);
+        return res.json({
+          success: true,
+          persistenceMode: 'ISOLATED_DEMO',
+          organizations: allowedOrgs,
+        });
+      }
+
+      if (!req.userSupabaseClient) {
+        return res.status(503).json({
+          success: false,
+          code: 'REPOSITORY_NOT_CONFIGURED',
+          error: 'User-scoped Supabase client unavailable.',
+        });
+      }
+
+      const liveOrgRepo = new SupabaseOrganizationRepository(req.userSupabaseClient);
+      const liveOrgs = await liveOrgRepo.listAuthorizedOrganizations(auth);
+      return res.json({
+        success: true,
+        persistenceMode: 'LIVE_SUPABASE',
+        organizations: liveOrgs,
+      });
+    } catch (err: any) {
+      if (err instanceof LivePersistenceUnavailableError) {
+        return res.status(503).json({
+          success: false,
+          code: err.code,
+          error: 'Database Schema Not Initialized',
+          domain: err.domain,
+          requiredMigrations: err.requiredMigrations,
+          message: err.message,
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        error: 'Organizations Query Failed',
+        message: err?.message || 'Unable to fetch authorized organizations.',
+      });
+    }
   });
 
   // ============================================================================
   // CONTROLS & DYNAMIC COMPLIANCE MAPPING ROUTES (AUTHENTICATED & TENANT-SCOPED)
   // ============================================================================
   app.get('/api/v1/controls', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'organization_controls',
+        requiredMigrations: ['20261209060000_003_assessments_controls_and_readiness_engine.sql'],
+      })
+    ) {
+      return;
+    }
     const { orgId } = getVerifiedAuth(req);
     const controlsWithCounts = serverControls.map((ctrl) => {
       const count = serverEvidence.filter(
@@ -186,6 +241,14 @@ async function startServer() {
   });
 
   app.patch('/api/v1/controls/:id', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'organization_controls',
+        requiredMigrations: ['20261209060000_003_assessments_controls_and_readiness_engine.sql'],
+      })
+    ) {
+      return;
+    }
     const { role, perspective, orgId, email, fullName } = getVerifiedAuth(req);
     const auth = req.grimskyAuth!;
     const controlId = req.params.id;
@@ -273,6 +336,14 @@ async function startServer() {
   // EVIDENCE LOCKER ROUTES (PRIVATE STORAGE & UPLOAD-VS-VERIFICATION SEPARATION)
   // ============================================================================
   app.get('/api/v1/evidence', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'shared_documents',
+        requiredMigrations: ['20261209070000_004_documents_evidence_and_approvals.sql'],
+      })
+    ) {
+      return;
+    }
     const { orgId, role } = getVerifiedAuth(req);
     let tenantEvidence = serverEvidence.filter((e) => e.organizationId === orgId);
     // External auditors only view independently verified/approved evidence artifacts
@@ -291,6 +362,14 @@ async function startServer() {
     '/api/v1/evidence/upload',
     evidenceLockerMiddleware,
     (req: AuthenticatedEvidenceRequest, res: Response) => {
+      if (
+        guardLiveSupabaseNotConfigured(req, res, {
+          domain: 'shared_documents',
+          requiredMigrations: ['20261209070000_004_documents_evidence_and_approvals.sql'],
+        })
+      ) {
+        return;
+      }
       const validatedData = req.validatedEvidence;
       const { role, perspective, email, fullName } = getVerifiedAuth(req);
       const auth = req.grimskyAuth!;
@@ -372,6 +451,14 @@ async function startServer() {
   // CONTINUOUS TELEMETRY & AUTOMATED WORKERS
   // ============================================================================
   app.get('/api/v1/telemetry', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'integration_sync_logs',
+        requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+      })
+    ) {
+      return;
+    }
     const { orgId } = getVerifiedAuth(req);
     const checks = serverTelemetry.filter((t) => t.organizationId === orgId);
     return res.json({
@@ -387,6 +474,14 @@ async function startServer() {
       const { authenticated, role, perspective } = getVerifiedAuth(req);
       if (!authenticated) {
         return res.status(401).json({ success: false, error: 'Authentication Required' });
+      }
+      if (
+        guardLiveSupabaseNotConfigured(req, res, {
+          domain: 'integration_sync_logs',
+          requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+        })
+      ) {
+        return;
       }
       if (role === 'VIEWER' || role === 'AUDITOR') {
         return res.status(403).json({
@@ -458,8 +553,18 @@ async function startServer() {
         });
       }
 
-      const orgId = auth.organizationId || serverOrganizations[0].id;
-      const orgRecord = serverOrganizations.find((o) => o.id === orgId);
+      const orgId = auth.organizationId;
+      if (!orgId) {
+        return res.status(403).json({
+          success: false,
+          code: 'NO_AUTHORIZED_ORGANIZATION',
+          error: 'An active authorized organization context is required for risk synthesis.',
+        });
+      }
+      const orgRecord =
+        auth.authMode === 'ISOLATED_DEMO'
+          ? serverOrganizations.find((o) => o.id === orgId)
+          : undefined;
       const {
         failingControls = [],
         organizationName = orgRecord?.name || 'Authorized Organization',
@@ -506,6 +611,14 @@ async function startServer() {
   // AUDITOR TOKEN GATEWAY & SHARE TOKENS (/api/v1/auditor-share/:token)
   // ============================================================================
   app.get('/api/v1/auditor-tokens', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'external_audit_engagements',
+        requiredMigrations: ['20261209040000_001c_external_assurance_and_auditor_portal.sql'],
+      })
+    ) {
+      return;
+    }
     const { orgId, role } = getVerifiedAuth(req);
     if (role === 'AUDITOR') {
       return res.status(403).json({
@@ -524,6 +637,17 @@ async function startServer() {
   });
 
   app.get('/api/v1/auditor-share/:token', (req: Request, res: Response) => {
+    if (!isDemoModeEnabled() || req.headers['x-grimsky-demo-mode'] !== 'true') {
+      return res.status(503).json({
+        success: false,
+        code: 'DATABASE_NOT_INITIALIZED',
+        domain: 'external_audit_engagements',
+        requiredMigrations: ['20261209040000_001c_external_assurance_and_auditor_portal.sql'],
+        error: 'Live Auditor Share Gateway Requires Initialized Supabase Assurance Schema',
+        message:
+          'In-memory demonstration auditor tokens are disabled outside explicit non-production demonstration mode.',
+      });
+    }
     try {
       const paramValidation = AuditorTokenParamSchema.safeParse(req.params);
       if (!paramValidation.success) {
@@ -639,6 +763,14 @@ async function startServer() {
     if (!authenticated) {
       return res.status(401).json({ success: false, error: 'Authentication Required' });
     }
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'external_audit_engagements',
+        requiredMigrations: ['20261209040000_001c_external_assurance_and_auditor_portal.sql'],
+      })
+    ) {
+      return;
+    }
     // Only Advisor or Client (with Owner role) can generate auditor tokens
     if (role !== 'OWNER') {
       return res.status(403).json({
@@ -695,6 +827,14 @@ async function startServer() {
     if (!authenticated) {
       return res.status(401).json({ success: false, error: 'Authentication Required' });
     }
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'external_audit_engagements',
+        requiredMigrations: ['20261209040000_001c_external_assurance_and_auditor_portal.sql'],
+      })
+    ) {
+      return;
+    }
     if (role !== 'OWNER') {
       return res.status(403).json({
         success: false,
@@ -717,6 +857,14 @@ async function startServer() {
   // BILLING & COMMERCIAL ADMINISTRATION (GRIMSKY GLOBAL ADMIN BOUNDARY)
   // ============================================================================
   app.post('/api/v1/billing/plan', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'commercial_billing',
+        requiredMigrations: ['20261209024800_001_organizational_identity.sql'],
+      })
+    ) {
+      return;
+    }
     const { role, isPlatformAdmin, authMode, email } = getVerifiedAuth(req);
     const auth = req.grimskyAuth!;
     // Commercial subscription mutations require Grimsky Global Administration in live mode
@@ -776,6 +924,14 @@ async function startServer() {
   // RISKS REGISTRY & AUDIT LOGS (AUTHENTICATED & TENANT-SCOPED)
   // ============================================================================
   app.get('/api/v1/risks', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'risk_register_items',
+        requiredMigrations: ['20261209080000_005_risks_governance_workforce_and_trust.sql'],
+      })
+    ) {
+      return;
+    }
     const { orgId } = getVerifiedAuth(req);
     const scopedRisks = serverRisks.filter(
       (r: any) => !r.organizationId || r.organizationId === orgId
@@ -784,6 +940,14 @@ async function startServer() {
   });
 
   app.get('/api/v1/audit-logs', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'platform_audit_events',
+        requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+      })
+    ) {
+      return;
+    }
     const { orgId, role } = getVerifiedAuth(req);
     if (role === 'AUDITOR') {
       return res.status(403).json({

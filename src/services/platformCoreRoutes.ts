@@ -60,6 +60,7 @@ import {
   EnvironmentPolicy,
   StandardApiResponse,
 } from '../types/platformArchitecture';
+import { guardLiveSupabaseNotConfigured } from '../repositories/repositoryContracts';
 
 const DispatchWorkflowEventSchema = z.object({
   idempotencyKey: z.string().trim().min(4).max(160),
@@ -239,6 +240,14 @@ export function createPlatformCoreRouter(): Router {
     '/knowledge/obligations/:id/amend',
     requirePermission('platform.admin', { requireMfa: true }),
     (req: GrimskyAuthenticatedRequest, res: Response) => {
+      if (
+        guardLiveSupabaseNotConfigured(req, res, {
+          domain: 'global_knowledge_registry',
+          requiredMigrations: ['20261209050000_002_global_knowledge_and_master_data.sql'],
+        })
+      ) {
+        return;
+      }
       const auth = req.grimskyAuth!;
       if (!auth.isPlatformAdmin) {
         return sendErr(
@@ -311,14 +320,22 @@ export function createPlatformCoreRouter(): Router {
 
   // 4. Workflow Engine (Events & Idempotent Remediation Tasks)
   router.get('/workflows', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'workflow_engine',
+        requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const tasks = workflowEngine.listTasksForOrg(orgId);
     const events = workflowEngine.listRecentEvents(orgId);
     return sendOk(
       res,
       {
-        adapterMode: 'DEVELOPMENT_IN_MEMORY_ADAPTER',
+        adapterMode: 'ISOLATED_DEMO_IN_MEMORY_ADAPTER',
         tasks,
         recentEvents: events,
       },
@@ -330,6 +347,14 @@ export function createPlatformCoreRouter(): Router {
     '/workflows/events',
     requireAuthenticated,
     (req: GrimskyAuthenticatedRequest, res: Response) => {
+      if (
+        guardLiveSupabaseNotConfigured(req, res, {
+          domain: 'workflow_engine',
+          requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+        })
+      ) {
+        return;
+      }
       const auth = req.grimskyAuth!;
       if (auth.legacyRole === 'VIEWER' || auth.legacyRole === 'AUDITOR') {
         return sendErr(
@@ -344,7 +369,7 @@ export function createPlatformCoreRouter(): Router {
         return sendErr(res, 400, 'INVALID_WORKFLOW_EVENT', 'Invalid workflow event payload.', parsed.error.flatten());
       }
 
-      const orgId = auth.organizationId || 'org-acme-001';
+      const orgId = auth.organizationId;
       const tier = deriveAdministrativeTier({
         isPlatformAdmin: auth.isPlatformAdmin,
         isGrimskyAdvisor: auth.isGrimskyAdvisor,
@@ -375,6 +400,14 @@ export function createPlatformCoreRouter(): Router {
 
   // 5. Common Approval Infrastructure (9 States + Separation of Duties + Optimistic Concurrency)
   router.get('/approvals', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'approval_requests',
+        requiredMigrations: ['20261209070000_004_documents_evidence_and_approvals.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
     const records = approvalAndVersioningService.listApprovals({
       organizationId: auth.organizationId,
@@ -384,6 +417,14 @@ export function createPlatformCoreRouter(): Router {
   });
 
   router.post('/approvals', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'approval_requests',
+        requiredMigrations: ['20261209070000_004_documents_evidence_and_approvals.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
     if (auth.legacyRole === 'VIEWER' || auth.legacyRole === 'AUDITOR') {
       return sendErr(res, 403, 'FORBIDDEN_APPROVAL_SUBMIT', 'Read-only roles cannot submit approval requests.');
@@ -409,6 +450,14 @@ export function createPlatformCoreRouter(): Router {
   });
 
   router.post('/approvals/:id/decide', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'approval_requests',
+        requiredMigrations: ['20261209070000_004_documents_evidence_and_approvals.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
     const parsed = DecideApprovalSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -454,13 +503,29 @@ export function createPlatformCoreRouter(): Router {
 
   // 6. Immutable Assessment Snapshots
   router.get('/snapshots', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'assessment_snapshots',
+        requiredMigrations: ['20261209060000_003_assessments_controls_and_readiness_engine.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const snapshots = approvalAndVersioningService.listAssessmentSnapshots(orgId);
     return sendOk(res, { snapshots }, { organizationId: orgId, total: snapshots.length });
   });
 
   router.post('/snapshots', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'assessment_snapshots',
+        requiredMigrations: ['20261209060000_003_assessments_controls_and_readiness_engine.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
     if (auth.legacyRole !== 'OWNER' && !auth.isPlatformAdmin && !auth.isGrimskyAdvisor) {
       return sendErr(
@@ -474,7 +539,7 @@ export function createPlatformCoreRouter(): Router {
     if (!parsed.success) {
       return sendErr(res, 400, 'INVALID_SNAPSHOT', 'Invalid assessment snapshot payload.', parsed.error.flatten());
     }
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const snapshot = approvalAndVersioningService.createImmutableAssessmentSnapshot({
       ...parsed.data,
       organizationId: orgId,
@@ -486,8 +551,16 @@ export function createPlatformCoreRouter(): Router {
 
   // 7. Unified Notifications (Redacted Confidential-Safe Summaries)
   router.get('/notifications', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'notifications',
+        requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const notifications = workflowEngine.listNotificationsForOrg({
       organizationId: orgId,
       recipientRole: auth.effectiveRole,
@@ -504,8 +577,16 @@ export function createPlatformCoreRouter(): Router {
   });
 
   router.post('/notifications/:id/read', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'notifications',
+        requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const updated = workflowEngine.markNotificationRead(req.params.id, orgId);
     if (!updated) {
       return sendErr(res, 404, 'NOTIFICATION_NOT_FOUND', 'Notification not found in authorized organization.');
@@ -515,8 +596,16 @@ export function createPlatformCoreRouter(): Router {
 
   // 8. Shared Document/Evidence & Data Governance
   router.get('/documents', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'shared_documents',
+        requiredMigrations: ['20261209070000_004_documents_evidence_and_approvals.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const tier = deriveAdministrativeTier({
       isPlatformAdmin: auth.isPlatformAdmin,
       isGrimskyAdvisor: auth.isGrimskyAdvisor,
@@ -544,6 +633,14 @@ export function createPlatformCoreRouter(): Router {
   });
 
   router.post('/documents/:id/verify', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'shared_documents',
+        requiredMigrations: ['20261209070000_004_documents_evidence_and_approvals.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
     if (auth.legacyRole === 'VIEWER' || auth.legacyRole === 'AUDITOR') {
       return sendErr(res, 403, 'FORBIDDEN_VERIFICATION', 'External auditors and viewers cannot verify evidence.');
@@ -552,7 +649,7 @@ export function createPlatformCoreRouter(): Router {
     if (!parsed.success) {
       return sendErr(res, 400, 'INVALID_VERIFICATION', 'Invalid verification decision.', parsed.error.flatten());
     }
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const tier = deriveAdministrativeTier({
       isPlatformAdmin: auth.isPlatformAdmin,
       isGrimskyAdvisor: auth.isGrimskyAdvisor,
@@ -577,8 +674,16 @@ export function createPlatformCoreRouter(): Router {
   });
 
   router.get('/data-governance', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'data_governance_profiles',
+        requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     return sendOk(
       res,
       {
@@ -599,12 +704,20 @@ export function createPlatformCoreRouter(): Router {
     '/data-governance',
     requirePermission('organization.update', { requireMfa: true }),
     (req: GrimskyAuthenticatedRequest, res: Response) => {
+      if (
+        guardLiveSupabaseNotConfigured(req, res, {
+          domain: 'data_governance_profiles',
+          requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+        })
+      ) {
+        return;
+      }
       const auth = req.grimskyAuth!;
       const parsed = UpdateDataGovernanceSchema.safeParse(req.body);
       if (!parsed.success) {
         return sendErr(res, 400, 'INVALID_GOVERNANCE_PATCH', 'Invalid governance update.', parsed.error.flatten());
       }
-      const orgId = auth.organizationId || 'org-acme-001';
+      const orgId = auth.organizationId;
       const updated = dataGovernanceAndDocumentsService.updateGovernanceProfile(orgId, parsed.data);
       workflowEngine.recordAuditEvent({
         domain: 'DATA_GOVERNANCE',
@@ -647,6 +760,14 @@ export function createPlatformCoreRouter(): Router {
 
   // 10. Append-Only Platform Audit Events
   router.get('/audit-events', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'platform_audit_events',
+        requiredMigrations: ['20261209090000_006_workflows_notifications_integrations_and_governance.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
     if (auth.legacyRole === 'AUDITOR') {
       return sendErr(res, 403, 'AUDITOR_AUDIT_LOG_RESTRICTED', 'External auditors cannot inspect internal tenant audit streams.');
@@ -668,8 +789,16 @@ export function createPlatformCoreRouter(): Router {
 
   // 12. Organizational & Record Lifecycle Policies
   router.get('/lifecycles', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'organization_lifecycle',
+        requiredMigrations: ['20261209024800_001_organizational_identity.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     return sendOk(
       res,
       {
@@ -726,15 +855,31 @@ export function createPlatformCoreRouter(): Router {
 
   // 14. Multi-Scope GRAM Assessments & Safe Aggregation
   router.get('/assessment-scopes', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'assessment_instances',
+        requiredMigrations: ['20261209060000_003_assessments_controls_and_readiness_engine.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const assessments = assessmentScopeService.listAssessmentsForOrg(orgId);
     return sendOk(res, { assessments }, { organizationId: orgId, total: assessments.length });
   });
 
   router.post('/assessment-scopes/aggregate', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'assessment_instances',
+        requiredMigrations: ['20261209060000_003_assessments_controls_and_readiness_engine.sql'],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const schema = z.object({
       assessmentIds: z.array(z.string().min(1)).min(2),
       aggregationMethod: z.enum([
@@ -770,8 +915,19 @@ export function createPlatformCoreRouter(): Router {
   });
 
   router.post('/reports/generate', requireAuthenticated, (req: GrimskyAuthenticatedRequest, res: Response) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'enterprise_reports',
+        requiredMigrations: [
+          '20261209060000_003_assessments_controls_and_readiness_engine.sql',
+          '20261209080000_005_risks_governance_workforce_and_trust.sql',
+        ],
+      })
+    ) {
+      return;
+    }
     const auth = req.grimskyAuth!;
-    const orgId = auth.organizationId || 'org-acme-001';
+    const orgId = auth.organizationId;
     const schema = z.object({
       reportType: z.enum([
         'EXECUTIVE_READINESS',

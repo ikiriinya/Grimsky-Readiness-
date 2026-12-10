@@ -278,8 +278,14 @@ export const IamWorkspaceView: React.FC = () => {
       setInviteEngagementTitle('');
       setNoticeBanner(
         data.emailDispatchStatus === 'SENT_VIA_SUPABASE_AUTH'
-          ? `Invitation dispatched via Supabase Auth to ${data.invitation.targetEmail}.`
-          : `Invitation recorded for ${data.invitation.targetEmail} (queued pending server SUPABASE_SECRET_KEY / Migration 001b).`
+          ? `Invitation persisted and dispatched via Supabase Auth to ${data.invitation.targetEmail}.`
+          : data.emailDispatchStatus === 'EXISTING_USER_MANUAL_NOTIFICATION_REQUIRED'
+          ? `Invitation persisted for ${data.invitation.targetEmail}. This user is already registered in Supabase Auth; notify them to sign in and accept.`
+          : data.emailDispatchStatus === 'DELIVERY_FAILED'
+          ? `Invitation persisted for ${data.invitation.targetEmail}, but email delivery failed (${data.deliveryWarning || 'retry available'}).`
+          : data.emailDispatchStatus === 'DEMO_SIMULATED_ONLY'
+          ? `Isolated demonstration invitation recorded for ${data.invitation.targetEmail} (no live email dispatched).`
+          : `Invitation persisted for ${data.invitation.targetEmail} (queued pending server SUPABASE_SECRET_KEY).`
       );
       await loadOverview();
     } catch (err) {

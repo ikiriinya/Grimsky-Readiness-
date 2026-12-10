@@ -11,7 +11,8 @@
 -- Establishes:
 --   1. public.user_invitations
 --      Persistent, auditable invitation store strictly separate from active
---      organization_memberships and advisor_assignments.
+--      organization_memberships and advisor_assignments, including email
+--      delivery state, retry counts, and error tracking.
 --   2. public.access_requests
 --      Isolated prospective client onboarding intake table (never auto-creates
 --      tenants, organizations, auth accounts, or memberships).
@@ -21,10 +22,30 @@
 --   4. public.accept_user_invitation(p_invitation_id UUID)
 --      Transactional, email-verified invitation redemption supporting both
 --      first-time activation and existing multi-org user linking without
---      duplicate auth accounts.
+--      duplicate auth accounts, enforcing organization lifecycle checks and
+--      canonical advisor_assignments(client_id, organization_id, tenant_id).
 -- ==============================================================================
 
 BEGIN;
+
+-- -----------------------------------------------------------------------------
+-- 0. SEED IAM PERMISSIONS REQUIRED BY MIGRATION 001b RLS POLICIES
+-- -----------------------------------------------------------------------------
+INSERT INTO public.permissions (code, resource, action, description)
+VALUES
+  ('invitation.manage', 'invitation', 'manage', 'Issue, view, retry, and revoke organization user invitations'),
+  ('audit_logs.read',   'audit_log',  'read',   'Read organization-scoped security and compliance audit logs')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM public.roles r
+JOIN public.permissions p ON (
+  (r.code IN ('OWNER', 'ADMIN') AND p.code IN ('invitation.manage', 'audit_logs.read'))
+  OR (r.code IN ('COMPLIANCE_MANAGER', 'ADVISOR') AND p.code = 'audit_logs.read')
+)
+WHERE r.tenant_id IS NULL
+ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
 -- 1. ENUM TYPES (IDEMPOTENT)
@@ -62,25 +83,29 @@ END $$;
 -- 2. TABLE: public.user_invitations (SEPARATE FROM ACTIVE MEMBERSHIPS)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.user_invitations (
-  id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id                UUID NOT NULL,
-  organization_id          UUID NOT NULL,
-  organizational_unit_id   UUID,
-  target_email             VARCHAR(255) NOT NULL,
-  proposed_role            public.membership_role NOT NULL,
-  advisor_assignment_role  VARCHAR(40),
-  scoped_engagement_id     UUID,
-  allowed_frameworks       TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  id                        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id                 UUID NOT NULL,
+  organization_id           UUID NOT NULL,
+  organizational_unit_id    UUID,
+  target_email              VARCHAR(255) NOT NULL,
+  proposed_role             public.membership_role NOT NULL,
+  advisor_assignment_role   VARCHAR(40),
+  scoped_engagement_id      UUID,
+  allowed_frameworks        TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
   auditor_access_expires_at TIMESTAMPTZ,
-  invited_by_user_id       UUID NOT NULL REFERENCES public.user_profiles(id) ON DELETE RESTRICT,
-  accepted_by_user_id      UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
-  status                   public.invitation_status NOT NULL DEFAULT 'PENDING',
-  expires_at               TIMESTAMPTZ NOT NULL,
-  accepted_at              TIMESTAMPTZ,
-  revoked_at               TIMESTAMPTZ,
-  revoked_by_user_id       UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
-  created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  invited_by_user_id        UUID NOT NULL REFERENCES public.user_profiles(id) ON DELETE RESTRICT,
+  accepted_by_user_id       UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  status                    public.invitation_status NOT NULL DEFAULT 'PENDING',
+  delivery_status           VARCHAR(40) NOT NULL DEFAULT 'PENDING_DISPATCH',
+  delivery_attempts         INTEGER NOT NULL DEFAULT 0,
+  last_dispatched_at        TIMESTAMPTZ,
+  last_delivery_error       TEXT,
+  expires_at                TIMESTAMPTZ NOT NULL,
+  accepted_at               TIMESTAMPTZ,
+  revoked_at                TIMESTAMPTZ,
+  revoked_by_user_id        UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
+  created_at                TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at                TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
   CONSTRAINT fk_user_invitations_org_tenant
     FOREIGN KEY (organization_id, tenant_id)
@@ -98,6 +123,17 @@ CREATE TABLE IF NOT EXISTS public.user_invitations (
     CHECK (target_email = LOWER(TRIM(target_email)) AND POSITION('@' IN target_email) > 1),
   CONSTRAINT chk_user_invitations_expiry_after_create
     CHECK (expires_at > created_at),
+  CONSTRAINT chk_user_invitations_delivery_status
+    CHECK (
+      delivery_status IN (
+        'PENDING_DISPATCH',
+        'SENT_VIA_SUPABASE_AUTH',
+        'EXISTING_USER_MANUAL_NOTIFICATION_REQUIRED',
+        'DELIVERY_FAILED'
+      )
+    ),
+  CONSTRAINT chk_user_invitations_delivery_attempts
+    CHECK (delivery_attempts >= 0),
   CONSTRAINT chk_user_invitations_auditor_scope
     CHECK (
       (
@@ -214,6 +250,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION grimsky_internal.prevent_auth_event_mutation() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS trg_auth_security_events_immutable ON public.auth_security_events;
 CREATE TRIGGER trg_auth_security_events_immutable
   BEFORE UPDATE OR DELETE ON public.auth_security_events
@@ -230,15 +268,22 @@ SET search_path = pg_catalog, public, grimsky_internal
 AS $$
 DECLARE
   v_is_platform_admin BOOLEAN;
+  v_caller_profile_id UUID;
 BEGIN
   NEW.target_email := LOWER(TRIM(NEW.target_email));
 
-  -- Trusted backend (service_role) or Platform Admin may issue any role (with MFA for live users)
+  -- Trusted backend (service_role) or postgres admin bypasses user-session checks
   IF grimsky_internal.is_trusted_backend() THEN
     RETURN NEW;
   END IF;
 
   v_is_platform_admin := grimsky_internal.is_platform_admin();
+  v_caller_profile_id := grimsky_internal.current_user_profile_id();
+
+  IF v_caller_profile_id IS NULL THEN
+    RAISE EXCEPTION 'Active user profile is required to manage invitations.'
+      USING ERRCODE = '42501';
+  END IF;
 
   -- Privileged invitation operations require AAL2 MFA on live sessions
   IF NOT grimsky_internal.current_session_has_mfa() THEN
@@ -247,6 +292,14 @@ BEGIN
   END IF;
 
   IF TG_OP = 'INSERT' THEN
+    -- Authoritative actor binding: never trust client-supplied invited_by_user_id
+    NEW.invited_by_user_id := v_caller_profile_id;
+
+    IF NOT grimsky_internal.is_org_operational(NEW.organization_id) THEN
+      RAISE EXCEPTION 'Cannot issue invitations for an inactive, suspended, or archived organization.'
+        USING ERRCODE = '42501';
+    END IF;
+
     IF NEW.proposed_role = 'ADVISOR' AND NOT v_is_platform_admin THEN
       RAISE EXCEPTION 'Only Grimsky Platform Administrators may issue Grimsky Advisor invitations.'
         USING ERRCODE = '42501';
@@ -258,11 +311,27 @@ BEGIN
       RAISE EXCEPTION 'Only an active Organization Owner or Platform Administrator may invite an OWNER.'
         USING ERRCODE = '42501';
     END IF;
+  ELSIF TG_OP = 'UPDATE' THEN
+    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.organization_id IS DISTINCT FROM OLD.organization_id
+       OR NEW.target_email IS DISTINCT FROM OLD.target_email
+       OR NEW.proposed_role IS DISTINCT FROM OLD.proposed_role
+       OR NEW.invited_by_user_id IS DISTINCT FROM OLD.invited_by_user_id THEN
+      RAISE EXCEPTION 'Immutable invitation identity fields cannot be modified after creation.'
+        USING ERRCODE = '42501';
+    END IF;
+
+    IF NEW.status = 'REVOKED' AND OLD.status <> 'REVOKED' THEN
+      NEW.revoked_by_user_id := v_caller_profile_id;
+      NEW.revoked_at := COALESCE(NEW.revoked_at, NOW());
+    END IF;
   END IF;
 
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION grimsky_internal.validate_user_invitation() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS trg_validate_user_invitation ON public.user_invitations;
 CREATE TRIGGER trg_validate_user_invitation
@@ -284,6 +353,7 @@ DECLARE
   v_email_confirmed TIMESTAMPTZ;
   v_profile         public.user_profiles%ROWTYPE;
   v_inv             public.user_invitations%ROWTYPE;
+  v_client_id       UUID;
   v_role_id         UUID;
   v_perspective     public.user_perspective_role;
   v_membership_id   UUID;
@@ -334,6 +404,12 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
+  -- Enforce operational organization lifecycle before redemption
+  IF NOT grimsky_internal.is_org_operational(v_inv.organization_id) THEN
+    RAISE EXCEPTION 'Target organization is not currently operational and cannot accept invitations.'
+      USING ERRCODE = '42501';
+  END IF;
+
   -- Strict email binding: invitation can ONLY be accepted by the matching verified email
   IF LOWER(TRIM(v_inv.target_email)) <> v_auth_email THEN
     RAISE EXCEPTION 'Authenticated email (%) does not match invitation recipient (%).',
@@ -364,30 +440,52 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
 
+    -- Resolve authoritative client_id required by fk_advisor_assignments_org_client_tenant
+    SELECT o.client_id
+      INTO v_client_id
+      FROM public.organizations o
+     WHERE o.id = v_inv.organization_id
+       AND o.tenant_id = v_inv.tenant_id;
+
+    IF v_client_id IS NULL THEN
+      RAISE EXCEPTION 'Target organization client hierarchy could not be resolved for advisor assignment.'
+        USING ERRCODE = 'P0002';
+    END IF;
+
     INSERT INTO public.advisor_assignments (
       tenant_id,
+      client_id,
       organization_id,
       advisor_user_id,
       assignment_role,
       status,
-      assigned_by_user_id
+      assigned_by_user_id,
+      revoked_at
     )
     VALUES (
       v_inv.tenant_id,
+      v_client_id,
       v_inv.organization_id,
       v_profile.id,
       COALESCE(v_inv.advisor_assignment_role, 'SUPPORTING_ADVISOR'),
       'ACTIVE',
-      v_inv.invited_by_user_id
+      v_inv.invited_by_user_id,
+      NULL
     )
     ON CONFLICT (organization_id, advisor_user_id)
-    DO UPDATE SET status = 'ACTIVE', updated_at = NOW();
+    DO UPDATE SET
+      client_id = EXCLUDED.client_id,
+      assignment_role = EXCLUDED.assignment_role,
+      status = 'ACTIVE',
+      revoked_at = NULL,
+      updated_at = NOW();
   ELSE
     -- Resolve canonical role_id from public.roles
     SELECT r.id INTO v_role_id
       FROM public.roles r
      WHERE r.code = v_inv.proposed_role::TEXT
        AND r.is_system_role = TRUE
+       AND r.tenant_id IS NULL
      LIMIT 1;
 
     IF v_role_id IS NULL THEN
@@ -416,7 +514,8 @@ BEGIN
       scoped_engagement_id,
       allowed_frameworks,
       approved_evidence_only,
-      access_expires_at
+      access_expires_at,
+      revoked_at
     )
     VALUES (
       v_inv.tenant_id,
@@ -432,7 +531,8 @@ BEGIN
       v_inv.scoped_engagement_id,
       CASE WHEN v_inv.proposed_role = 'AUDITOR' THEN v_inv.allowed_frameworks ELSE ARRAY[]::TEXT[] END,
       TRUE,
-      v_inv.auditor_access_expires_at
+      v_inv.auditor_access_expires_at,
+      NULL
     )
     ON CONFLICT (organization_id, user_profile_id)
     DO UPDATE SET
@@ -489,7 +589,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.accept_user_invitation(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.accept_user_invitation(UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.accept_user_invitation(UUID) TO authenticated;
 
 -- -----------------------------------------------------------------------------
@@ -504,7 +604,7 @@ ALTER TABLE public.access_requests FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.auth_security_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.auth_security_events FORCE ROW LEVEL SECURITY;
 
--- user_invitations policies
+-- user_invitations policies (granular per operation)
 DROP POLICY IF EXISTS user_invitations_select_authorized ON public.user_invitations;
 CREATE POLICY user_invitations_select_authorized
   ON public.user_invitations
@@ -512,7 +612,7 @@ CREATE POLICY user_invitations_select_authorized
   TO authenticated
   USING (
     grimsky_internal.is_platform_admin()
-    OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage')
+    OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage', FALSE)
     OR LOWER(target_email) = LOWER(COALESCE((auth.jwt() ->> 'email'), ''))
   );
 
@@ -525,7 +625,7 @@ CREATE POLICY user_invitations_insert_authorized
     grimsky_internal.current_session_has_mfa()
     AND (
       grimsky_internal.is_platform_admin()
-      OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage')
+      OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage', TRUE)
     )
   );
 
@@ -538,16 +638,18 @@ CREATE POLICY user_invitations_update_authorized
     grimsky_internal.current_session_has_mfa()
     AND (
       grimsky_internal.is_platform_admin()
-      OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage')
+      OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage', TRUE)
     )
   )
   WITH CHECK (
     grimsky_internal.current_session_has_mfa()
     AND (
       grimsky_internal.is_platform_admin()
-      OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage')
+      OR grimsky_internal.has_org_permission(organization_id, 'invitation.manage', TRUE)
     )
   );
+
+REVOKE DELETE ON public.user_invitations FROM authenticated, anon;
 
 -- access_requests policies (Platform Admin read/review only; public inserts via backend API)
 DROP POLICY IF EXISTS access_requests_select_platform_admin ON public.access_requests;
@@ -574,7 +676,9 @@ CREATE POLICY access_requests_update_platform_admin
     AND grimsky_internal.current_session_has_mfa()
   );
 
--- auth_security_events policies (append-only; Platform Admin or Org Admin read own org)
+REVOKE DELETE ON public.access_requests FROM authenticated, anon;
+
+-- auth_security_events policies (append-only; Platform Admin or authorized org reader)
 DROP POLICY IF EXISTS auth_security_events_select_authorized ON public.auth_security_events;
 CREATE POLICY auth_security_events_select_authorized
   ON public.auth_security_events
@@ -584,19 +688,22 @@ CREATE POLICY auth_security_events_select_authorized
     grimsky_internal.is_platform_admin()
     OR (
       organization_id IS NOT NULL
-      AND grimsky_internal.has_org_permission(organization_id, 'membership.manage')
+      AND grimsky_internal.has_org_permission(organization_id, 'audit_logs.read', FALSE)
     )
   );
 
 -- Direct client inserts/updates/deletes blocked; writes occur via SECURITY DEFINER functions or trusted backend
-REVOKE UPDATE, DELETE ON public.auth_security_events FROM authenticated, anon;
+REVOKE INSERT, UPDATE, DELETE ON public.auth_security_events FROM authenticated, anon;
 
--- Record Migration 001b in ledger
-INSERT INTO public.grimsky_schema_migrations (version, name, checksum_notes)
+-- -----------------------------------------------------------------------------
+-- 8. RECORD MIGRATION 001b IN APPEND-ONLY LEDGER (MATCHING MIGRATION 001 SCHEMA)
+-- -----------------------------------------------------------------------------
+INSERT INTO public.grimsky_schema_migrations (version, filename, description, schema_release)
 VALUES (
-  '20261209033000',
-  '001b_invitations_access_requests_and_auth_events',
-  'Persistent invitations, isolated prospective client access requests, append-only auth security events, and transactional email-bound invitation acceptance.'
+  '001b',
+  '20261209033000_001b_invitations_access_requests_and_auth_events.sql',
+  'Persistent invitations with delivery/retry tracking, isolated prospective client access requests, append-only auth security events, IAM permissions, and transactional email-bound invitation acceptance.',
+  'v1.0.0-hardened'
 )
 ON CONFLICT (version) DO NOTHING;
 

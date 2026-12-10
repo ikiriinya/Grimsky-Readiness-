@@ -18,6 +18,7 @@ import {
   ExternalAssuranceActor,
   externalAssuranceService,
 } from './externalAssuranceService';
+import { guardLiveSupabaseNotConfigured } from '../repositories/repositoryContracts';
 
 const RegisterAuditFirmSchema = z.object({
   legalName: z.string().trim().min(3).max(200),
@@ -158,6 +159,17 @@ function toActor(req: GrimskyAuthenticatedRequest): ExternalAssuranceActor {
 export function createExternalAssuranceRouter(): Router {
   const router = Router();
   router.use(requireAuthenticated);
+  router.use((req: GrimskyAuthenticatedRequest, res: Response, next) => {
+    if (
+      guardLiveSupabaseNotConfigured(req, res, {
+        domain: 'external_assurance',
+        requiredMigrations: ['20261209040000_001c_external_assurance_and_auditor_portal.sql'],
+      })
+    ) {
+      return;
+    }
+    return next();
+  });
 
   // 1. Audit Firms
   router.get('/firms', (req: GrimskyAuthenticatedRequest, res: Response) => {

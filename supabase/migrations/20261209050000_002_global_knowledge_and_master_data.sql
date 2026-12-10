@@ -3,7 +3,8 @@
 -- Founder & Lead Architect: Caroline Ikiriinya
 --
 -- Execution Order: 4th (AFTER 001, 001b, and 001c).
--- Supersedes legacy draft 003_regulatory_intelligence.sql & 004_controls_and_mappings.sql.
+-- Supersedes archived legacy drafts 003_regulatory_intelligence.sql &
+-- 004_controls_and_mappings.sql (moved to supabase/archive/legacy_migrations/).
 -- Do NOT execute remotely without administrator review.
 --
 -- Scope (15 Global Master Tables — Strictly Separate from Client Tenant Data):
@@ -21,7 +22,7 @@
 --   12. public.global_methodology_versions
 --   13. public.global_assessment_indicators
 --   14. public.global_templates
---   15. public.enterprise_config_versions
+--   15. public.enterprise_config_versions (Append-Only Ledger)
 -- ==============================================================================
 
 BEGIN;
@@ -38,14 +39,14 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- 1. Global Jurisdictions
 CREATE TABLE IF NOT EXISTS public.global_jurisdictions (
-  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  code            VARCHAR(48) NOT NULL UNIQUE,
-  name            VARCHAR(160) NOT NULL,
-  region_group    VARCHAR(80) NOT NULL,
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  code             VARCHAR(48) NOT NULL UNIQUE,
+  name             VARCHAR(160) NOT NULL,
+  region_group     VARCHAR(80) NOT NULL,
   iso_country_code VARCHAR(8),
-  is_active       BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  is_active        BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- 2. Global Regulatory Authorities
@@ -229,7 +230,7 @@ CREATE TABLE IF NOT EXISTS public.global_templates (
   updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 15. Versioned Enterprise Configuration Changes (Append-Only Ledger)
+-- 15. Versioned Enterprise Configuration Changes (Strictly Append-Only Ledger)
 CREATE TABLE IF NOT EXISTS public.enterprise_config_versions (
   id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   config_domain          VARCHAR(80) NOT NULL,
@@ -240,7 +241,56 @@ CREATE TABLE IF NOT EXISTS public.enterprise_config_versions (
   changed_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- RLS: Global Master Data is READ-ONLY for authenticated users; WRITE strictly Level 1 Global Admin + MFA
+CREATE OR REPLACE FUNCTION grimsky_internal.block_enterprise_config_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  RAISE EXCEPTION 'CONFIG_LEDGER_IMMUTABLE: enterprise_config_versions is strictly append-only.';
+END;
+$$;
+
+REVOKE ALL ON FUNCTION grimsky_internal.block_enterprise_config_mutation() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_block_enterprise_config_mutation ON public.enterprise_config_versions;
+CREATE TRIGGER trg_block_enterprise_config_mutation
+  BEFORE UPDATE OR DELETE ON public.enterprise_config_versions
+  FOR EACH ROW EXECUTE FUNCTION grimsky_internal.block_enterprise_config_mutation();
+
+REVOKE UPDATE, DELETE ON public.enterprise_config_versions FROM authenticated, anon;
+
+-- Updated-at triggers on mutable global tables
+DO $$
+DECLARE
+  t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'global_jurisdictions',
+    'global_regulatory_authorities',
+    'global_industries',
+    'global_risk_classifications',
+    'global_document_classifications',
+    'global_frameworks',
+    'global_framework_versions',
+    'global_obligations',
+    'global_obligation_versions',
+    'global_common_controls',
+    'global_methodology_versions',
+    'global_assessment_indicators',
+    'global_templates'
+  ]
+  LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_%I_updated_at ON public.%I;', t, t);
+    EXECUTE format(
+      'CREATE TRIGGER trg_%I_updated_at BEFORE UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION grimsky_internal.set_updated_at();',
+      t, t
+    );
+  END LOOP;
+END $$;
+
+-- RLS: Global Master Data is READ-ONLY for authenticated users; operation-specific
+-- WRITE policies strictly Level 1 Global Admin + MFA (append-only for enterprise_config_versions)
 DO $$
 DECLARE
   t TEXT;
@@ -264,24 +314,41 @@ BEGIN
   ]
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', t);
+    EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY;', t);
     EXECUTE format('DROP POLICY IF EXISTS %I_read_authenticated ON public.%I;', t, t);
+    EXECUTE format('DROP POLICY IF EXISTS %I_write_global_admin ON public.%I;', t, t);
+    EXECUTE format('DROP POLICY IF EXISTS %I_insert_global_admin ON public.%I;', t, t);
+    EXECUTE format('DROP POLICY IF EXISTS %I_update_global_admin ON public.%I;', t, t);
+    EXECUTE format('DROP POLICY IF EXISTS %I_delete_global_admin ON public.%I;', t, t);
+
     EXECUTE format(
       'CREATE POLICY %I_read_authenticated ON public.%I FOR SELECT TO authenticated USING (TRUE);',
       t, t
     );
-    EXECUTE format('DROP POLICY IF EXISTS %I_write_global_admin ON public.%I;', t, t);
     EXECUTE format(
-      'CREATE POLICY %I_write_global_admin ON public.%I FOR ALL TO authenticated USING (grimsky_internal.is_platform_admin() AND grimsky_internal.current_session_has_mfa()) WITH CHECK (grimsky_internal.is_platform_admin() AND grimsky_internal.current_session_has_mfa());',
+      'CREATE POLICY %I_insert_global_admin ON public.%I FOR INSERT TO authenticated WITH CHECK (grimsky_internal.is_platform_admin() AND grimsky_internal.current_session_has_mfa());',
       t, t
     );
+
+    IF t <> 'enterprise_config_versions' THEN
+      EXECUTE format(
+        'CREATE POLICY %I_update_global_admin ON public.%I FOR UPDATE TO authenticated USING (grimsky_internal.is_platform_admin() AND grimsky_internal.current_session_has_mfa()) WITH CHECK (grimsky_internal.is_platform_admin() AND grimsky_internal.current_session_has_mfa());',
+        t, t
+      );
+      EXECUTE format(
+        'CREATE POLICY %I_delete_global_admin ON public.%I FOR DELETE TO authenticated USING (grimsky_internal.is_platform_admin() AND grimsky_internal.current_session_has_mfa());',
+        t, t
+      );
+    END IF;
   END LOOP;
 END $$;
 
-INSERT INTO public.grimsky_schema_migrations (version, name, checksum_notes)
+INSERT INTO public.grimsky_schema_migrations (version, filename, description, schema_release)
 VALUES (
-  '20261209050000',
-  '002_global_knowledge_and_master_data',
-  '15 global master data & versioned regulatory knowledge tables aligned with grimsky_internal helpers.'
+  '002',
+  '20261209050000_002_global_knowledge_and_master_data.sql',
+  '15 global master data & versioned regulatory knowledge tables with operation-specific Level 1 Admin + MFA RLS and append-only enterprise_config_versions ledger.',
+  'v1.0.0-hardened'
 )
 ON CONFLICT (version) DO NOTHING;
 
